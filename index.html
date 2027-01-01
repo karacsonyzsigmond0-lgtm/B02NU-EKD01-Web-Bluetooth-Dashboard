@@ -203,8 +203,6 @@
           </div>
         </section>
 
-        <button id="btn-walk" class="w-full py-4 rounded-2xl bg-emerald-600 font-bold text-lg select-none" style="touch-action:none">séta</button>
-
         <!-- 2. Vezérlés -->
         <section class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-lg space-y-5">
           <div class="flex items-center justify-between">
@@ -998,19 +996,6 @@
     }
 
     initUI();
-
-    // Sétáló mód: csak nyomva tartás alatt aktív (a lámpával közös regiszter, 0xA6)
-    let walking = false;
-    const setWalk = (on) => {
-      if (on === walking || (on && !state.connected)) return;
-      walking = on;
-      $('btn-walk').style.opacity = on ? '0.6' : '1';
-      writeFrame(buildFrame(0xA5, 0x02, 0xA6, [on ? 0x00 : 0x01, 0x00]), on ? 'Séta BE' : 'Séta KI');
-    };
-    $('btn-walk').addEventListener('pointerdown', () => setWalk(true));
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => $('btn-walk').addEventListener(t, () => setWalk(false)));
-    $('btn-walk').addEventListener('contextmenu', e => e.preventDefault());
-    document.addEventListener('visibilitychange', () => { if (document.hidden) setWalk(false); });
 
     // ===== Valódi navigáció: keresés, útvonal, GPS, küldés a kijelzőre =====
     const ride = { pos: null, dest: null, route: null, watch: null, timer: null, lock: null, miss: 0, last: 0, busy: false };
