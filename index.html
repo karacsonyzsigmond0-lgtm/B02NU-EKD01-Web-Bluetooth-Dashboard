@@ -65,6 +65,11 @@
     .rm-grid small { display: block; color: #94a3b8; font-size: 12px; }
     .rm-grid b { font-size: 28px; }
     .rm-ctrl button { font-size: 32px; }
+    #pocket-mode { position: fixed; inset: 0; z-index: 3000; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 24px; text-align: center; color: #64748b; touch-action: none; overscroll-behavior: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #pocket-mode[hidden] { display: none; }
+    #pocket-unlock { width: 150px; height: 150px; border-radius: 50%; border: 3px solid #334155; background: #000; color: #94a3b8; font-weight: 700; touch-action: none; }
+    #pocket-unlock.holding { border-color: #34d399; background: #064e3b; transition: background 2s linear; }
+    #pocket-mode:not(.show) > * { visibility: hidden; }
   </style>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -146,7 +151,10 @@
         <button id="btn-ride-start" class="py-4 rounded-xl bg-emerald-600 font-bold">Indulás</button>
         <button id="btn-ride-stop" class="py-4 rounded-xl bg-slate-800 border border-slate-700 font-bold">Leállítás</button>
       </div>
-      <button id="btn-mode-open" class="w-full py-4 rounded-xl bg-cyan-600 font-bold">Menet mód (teljes képernyő)</button>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btn-mode-open" class="py-4 rounded-xl bg-cyan-600 font-bold">Menet mód</button>
+        <button id="btn-pocket-open" class="py-4 rounded-xl bg-slate-800 border border-slate-700 font-bold">Zsebmód</button>
+      </div>
     </section>
 
     <!-- Main Dashboard Grid -->
@@ -399,6 +407,11 @@
     <footer class="text-center text-xs text-slate-500 pb-2">
       Web Bluetooth API szükséges (Google Chrome Androidon vagy PC-n). Protokoll alap: <span class="font-mono text-slate-400">PROTOCOL.md v1.3</span>
     </footer>
+  </div>
+
+  <div id="pocket-mode" hidden>
+    <p id="pocket-msg"></p>
+    <button id="pocket-unlock">Tartsd nyomva</button>
   </div>
 
   <div id="ride-mode" hidden>
@@ -1372,8 +1385,10 @@
       try { ride.lock = await navigator.wakeLock?.request('screen'); } catch {}
     }
 
+    const screenNeeded = () => ride.timer || !$('ride-mode').hidden || !$('pocket-mode').hidden;
+
     function releaseIfIdle() {
-      if (ride.timer || !$('ride-mode').hidden) return;
+      if (screenNeeded()) return;
       ride.lock?.release();
       ride.lock = null;
     }
@@ -1412,7 +1427,7 @@
       writeFrame(stopFrame(), 'Navigáció leállítása').then(() => disconnectDevice());
       say('Navigáció leállítva és lecsatlakozva. Új úthoz nyomj a Csatlakozás gombra.');
     };
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && (ride.timer || !$('ride-mode').hidden)) keepAwake(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && screenNeeded()) keepAwake(); });
 
     // ===== Útnapló =====
     const trips = { list: store.get('trips', []), cur: store.get('trip', null) };
@@ -1544,6 +1559,61 @@
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       releaseIfIdle();
     };
+    // ===== Zsebmód: fekete, de ébren tartott képernyő =====
+    let pocketHide = null, pocketHold = null;
+
+    // a felirat és a gomb csak érintés után látszik pár másodpercig
+    function showPocketHint(ms = 3000) {
+      $('pocket-mode').classList.add('show');
+      clearTimeout(pocketHide);
+      pocketHide = setTimeout(() => $('pocket-mode').classList.remove('show'), ms);
+    }
+
+    function cancelHold() {
+      if (!pocketHold) return;
+      clearTimeout(pocketHold.timer);
+      pocketHold = null;
+      $('pocket-unlock').classList.remove('holding');
+      showPocketHint();
+    }
+
+    function closePocket() {
+      cancelHold();
+      clearTimeout(pocketHide);
+      $('pocket-mode').hidden = true;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      releaseIfIdle();
+    }
+
+    $('btn-pocket-open').onclick = async () => {
+      $('pocket-mode').hidden = false;
+      $('pocket-msg').textContent = 'Zsebmód. Ne nyomd meg a bekapcsológombot. Kilépés: érintsd meg a képernyőt, majd tartsd nyomva a kört 2 mp-ig.';
+      showPocketHint(5000);
+      document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+      startGps();
+      await keepAwake();
+      if (!ride.lock) {
+        $('pocket-msg').textContent = '⚠ Nem sikerült ébren tartani a képernyőt. Kapcsold ki az akkukímélő módot, és próbáld újra.';
+        showPocketHint(15000);
+      }
+    };
+
+    $('pocket-mode').addEventListener('pointerdown', () => { if (!pocketHold) showPocketHint(); });
+    $('pocket-mode').addEventListener('contextmenu', (e) => e.preventDefault());
+    $('pocket-unlock').addEventListener('pointerdown', (e) => {
+      // sötét képernyőn az első érintés csak megmutatja a gombot
+      if (!$('pocket-mode').classList.contains('show')) return;
+      if (pocketHold) return cancelHold(); // több ujj = véletlen érintés
+      clearTimeout(pocketHide);
+      e.stopPropagation();
+      pocketHold = { x: e.clientX, y: e.clientY, timer: setTimeout(closePocket, 2000) };
+      $('pocket-unlock').classList.add('holding');
+    });
+    $('pocket-unlock').addEventListener('pointermove', (e) => {
+      if (pocketHold && Math.hypot(e.clientX - pocketHold.x, e.clientY - pocketHold.y) > 30) cancelHold();
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => $('pocket-unlock').addEventListener(ev, cancelHold));
+
     $('rm-minus').onclick = () => stepAssist(-1);
     $('rm-plus').onclick = () => stepAssist(1);
     $('rm-light').onclick = () => setLight(state.lightOn !== true);
