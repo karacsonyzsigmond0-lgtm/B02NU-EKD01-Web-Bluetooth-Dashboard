@@ -761,7 +761,36 @@
       }
 
       // 2) Unsolicited Telemetry (SUB = 0x06)
+      if (parsed.sub === 0x06 && state.device?.name?.startsWith('B02NU')) {
+        const d = parsed.payload;
+        if (parsed.param === 0x01 && d.length >= 19) {
+          const u32 = (i) => (d[i] | (d[i + 1] << 8) | (d[i + 2] << 16) | (d[i + 3] << 24)) >>> 0;
+          const trip = (u32(11) / 100).toFixed(1);
+          $('tel-assist').textContent = d[6];
+          $('tel-battery').textContent = d[7];
+          $('tel-odo').textContent = (u32(15) / 100).toFixed(1);
+          $('tel-speed').textContent = '–';
+          addLog('rx', `Telemetria: Akku=${d[7]}%, Trip=${trip} km, ODO=${(u32(15) / 100).toFixed(1)} km, Rásegítés=${d[6]}`, bytes);
+        } else {
+          addLog('rx', `Telemetria (PARAM=0x${parsed.param.toString(16)})`, bytes);
+        }
+        return;
+      }
+
       if (parsed.sub === 0x06) {
+        if ((state.device?.name || '').startsWith('B02NU')) {
+          const d = parsed.payload;
+          if (parsed.param === 0x01 && d.length >= 17) {
+            const trip = (d[11] | (d[12] << 8)) / 100;
+            const odo = (d[15] | (d[16] << 8)) / 100;
+            $('tel-battery').textContent = d[7];
+            $('tel-odo').textContent = odo.toFixed(1);
+            addLog('rx', `Telemetria: Akku=${d[7]}%, Trip=${trip.toFixed(1)} km, ODO=${odo.toFixed(1)} km`, bytes);
+          } else {
+            addLog('rx', `Telemetria (PARAM=0x${parsed.param.toString(16)})`, bytes);
+          }
+          return;
+        }
         if (parsed.param === 0x01 && parsed.payload.length >= 5) {
           const speedRaw = parsed.payload[2] | (parsed.payload[3] << 8);
           const assist = parsed.payload[4];
@@ -925,6 +954,10 @@
     }
 
     async function syncTime() {
+      const tz = -new Date().getTimezoneOffset() * 60;
+      await writeFrame(buildFrame(0x10, 0x02, 0x42, [tz & 255, (tz >> 8) & 255, (tz >> 16) & 255, (tz >>> 24) & 255]), 'Időzóna beállítása');
+      const tz = (-new Date().getTimezoneOffset() * 60) >>> 0;
+      await writeFrame(buildFrame(0x10, 0x02, 0x42, [tz & 0xFF, (tz >> 8) & 0xFF, (tz >> 16) & 0xFF, tz >>> 24]), 'Időzóna beállítása');
       const now = Math.floor(Date.now() / 1000);
       const payload = [now & 0xFF, (now >> 8) & 0xFF, (now >> 16) & 0xFF, (now >>> 24) & 0xFF];
       await writeFrame(buildFrame(0x10, 0x02, 0x3E, payload), `Idő szinkronizálása (${now})`);
