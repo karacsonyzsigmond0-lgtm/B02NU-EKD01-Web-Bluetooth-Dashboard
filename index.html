@@ -954,8 +954,6 @@
     }
 
     async function syncTime() {
-      const tz = -new Date().getTimezoneOffset() * 60;
-      await writeFrame(buildFrame(0x10, 0x02, 0x42, [tz & 255, (tz >> 8) & 255, (tz >> 16) & 255, (tz >>> 24) & 255]), 'Időzóna beállítása');
       const tz = (-new Date().getTimezoneOffset() * 60) >>> 0;
       await writeFrame(buildFrame(0x10, 0x02, 0x42, [tz & 0xFF, (tz >> 8) & 0xFF, (tz >> 16) & 0xFF, tz >>> 24]), 'Időzóna beállítása');
       const now = Math.floor(Date.now() / 1000);
