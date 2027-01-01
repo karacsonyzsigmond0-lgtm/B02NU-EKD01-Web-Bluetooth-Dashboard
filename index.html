@@ -48,6 +48,23 @@
     #log-container::-webkit-scrollbar-thumb:hover { background: #475569; }
     input[type="number"]::-webkit-inner-spin-button,
     input[type="number"]::-webkit-outer-spin-button { opacity: 1; }
+    #ride-mode { position: fixed; inset: 0; z-index: 2000; background: #05080d; display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow-y: auto; text-align: center; }
+    #ride-mode[hidden], #rm-turn[hidden] { display: none; }
+    #ride-mode button { background: #1e293b; border: 1px solid #334155; border-radius: 14px; color: #f1f5f9; font-weight: 700; padding: 12px; }
+    .rm-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #fbbf24; }
+    .rm-top button { margin-left: auto; }
+    #rm-turn { display: flex; align-items: center; justify-content: center; gap: 16px; color: #34d399; }
+    #rm-arrow { width: 72px; height: 72px; }
+    #rm-dist { font-size: 40px; font-weight: 800; color: #fff; }
+    .rm-speed { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 130px; }
+    #rm-speed { font-size: min(34vw, 24vh); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+    #rm-unit { color: #34d399; font-weight: 700; }
+    #rm-reach { font-weight: 700; }
+    .rm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .rm-grid > div { background: #111827; border-radius: 14px; padding: 8px 4px; }
+    .rm-grid small { display: block; color: #94a3b8; font-size: 12px; }
+    .rm-grid b { font-size: 28px; }
+    .rm-ctrl button { font-size: 32px; }
   </style>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -98,22 +115,6 @@
         </div>
       </div>
 
-      <!-- Handshake Options Strip -->
-      <div class="mt-3.5 pt-3 border-t border-cockpit-border flex flex-wrap items-center justify-between gap-3 text-xs">
-        <label class="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
-          <input id="chk-skip-handshake" type="checkbox" class="w-4 h-4 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500/40" />
-          <span>Kézfogás kihagyása / Csak kézi teszt</span>
-        </label>
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="btn-manual-handshake" disabled class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/30 text-cyan-300 font-medium transition cursor-pointer">
-            Kézfogás (AES-128) újrafuttatása
-          </button>
-          <button id="btn-read-info" disabled class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700 text-slate-300 font-medium transition cursor-pointer">
-            Eszközadatok kiolvasása
-          </button>
-        </div>
-      </div>
-
       <!-- Inline Notification Banner (no alert()) -->
       <div id="banner" class="hidden mt-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium border flex items-center justify-between gap-3">
         <span id="banner-text"></span>
@@ -127,13 +128,25 @@
         <input id="dest-input" type="search" placeholder="Hová mész?" class="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-xl px-3 py-3 text-base" />
         <button id="btn-dest-search" class="px-4 py-3 rounded-xl bg-cyan-600 font-semibold">Keresés</button>
       </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btn-fav-home" class="py-3 rounded-xl bg-slate-800 border border-slate-700 font-semibold text-sm cursor-pointer">🏠 Otthon</button>
+        <button id="btn-fav-work" class="py-3 rounded-xl bg-slate-800 border border-slate-700 font-semibold text-sm cursor-pointer">💼 Munka</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        <span>Cél (vagy jelenlegi hely) mentése:</span>
+        <button id="btn-save-home" class="underline text-cyan-300 py-1 cursor-pointer">Otthonnak</button>
+        <button id="btn-save-work" class="underline text-cyan-300 py-1 cursor-pointer">Munkának</button>
+      </div>
+      <div id="recent-list" class="space-y-1"></div>
       <div id="dest-results" class="space-y-1"></div>
       <p id="gps-status" class="font-semibold text-emerald-300">Írd be a célt, vagy bökj a térképre.</p>
+      <p id="reach-info" class="text-sm font-semibold" hidden></p>
       <div id="map" class="h-72 rounded-xl overflow-hidden relative z-0"></div>
       <div class="grid grid-cols-2 gap-2">
         <button id="btn-ride-start" class="py-4 rounded-xl bg-emerald-600 font-bold">Indulás</button>
         <button id="btn-ride-stop" class="py-4 rounded-xl bg-slate-800 border border-slate-700 font-bold">Leállítás</button>
       </div>
+      <button id="btn-mode-open" class="w-full py-4 rounded-xl bg-cyan-600 font-bold">Menet mód (teljes képernyő)</button>
     </section>
 
     <!-- Main Dashboard Grid -->
@@ -190,17 +203,6 @@
             </div>
           </div>
 
-          <!-- Read Metadata -->
-          <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
-            <div class="bg-slate-900/50 rounded-lg px-2.5 py-1.5">
-              <span class="text-slate-500">Eszköz név:</span>
-              <span id="meta-device-name" class="text-slate-200 font-mono ml-1">–</span>
-            </div>
-            <div class="bg-slate-900/50 rounded-lg px-2.5 py-1.5">
-              <span class="text-slate-500">Modell:</span>
-              <span id="meta-model-name" class="text-slate-200 font-mono ml-1">–</span>
-            </div>
-          </div>
         </section>
 
         <!-- Hátralévő hatótáv -->
@@ -316,6 +318,45 @@
 
       <!-- Right Column: Navigation Tester -->
       <div class="lg:col-span-7 space-y-5">
+        <section class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-lg space-y-3">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Útnapló</h2>
+          <div id="trip-list" class="space-y-2"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-trip-end" class="py-3 rounded-xl bg-slate-800 border border-slate-700 font-semibold text-sm cursor-pointer">Út lezárása</button>
+            <button id="btn-trip-clear" class="py-3 rounded-xl bg-slate-800 border border-slate-700 font-semibold text-sm cursor-pointer">Napló törlése</button>
+          </div>
+        </section>
+
+        <details class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4">
+          <summary class="text-sm font-bold uppercase tracking-wider text-slate-400 cursor-pointer">Haladó</summary>
+          <div class="mt-3 space-y-3">
+      <!-- Handshake Options Strip -->
+      <div class="mt-3.5 pt-3 border-t border-cockpit-border flex flex-wrap items-center justify-between gap-3 text-xs">
+        <label class="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
+          <input id="chk-skip-handshake" type="checkbox" class="w-4 h-4 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500/40" />
+          <span>Kézfogás kihagyása / Csak kézi teszt</span>
+        </label>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-manual-handshake" disabled class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/30 text-cyan-300 font-medium transition cursor-pointer">
+            Kézfogás (AES-128) újrafuttatása
+          </button>
+          <button id="btn-read-info" disabled class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700 text-slate-300 font-medium transition cursor-pointer">
+            Eszközadatok kiolvasása
+          </button>
+        </div>
+      </div>
+
+          <!-- Read Metadata -->
+          <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
+            <div class="bg-slate-900/50 rounded-lg px-2.5 py-1.5">
+              <span class="text-slate-500">Eszköz név:</span>
+              <span id="meta-device-name" class="text-slate-200 font-mono ml-1">–</span>
+            </div>
+            <div class="bg-slate-900/50 rounded-lg px-2.5 py-1.5">
+              <span class="text-slate-500">Modell:</span>
+              <span id="meta-model-name" class="text-slate-200 font-mono ml-1">–</span>
+            </div>
+          </div>
         <!-- 4. Konzol / BLE Log (Debugger) -->
         <section class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-lg">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -350,12 +391,32 @@
             </button>
           </div>
         </section>
+          </div>
+        </details>
       </div>
     </div>
 
     <footer class="text-center text-xs text-slate-500 pb-2">
       Web Bluetooth API szükséges (Google Chrome Androidon vagy PC-n). Protokoll alap: <span class="font-mono text-slate-400">PROTOCOL.md v1.3</span>
     </footer>
+  </div>
+
+  <div id="ride-mode" hidden>
+    <div class="rm-top"><span id="rm-status"></span><button id="rm-close">✕ Bezárás</button></div>
+    <div id="rm-turn"><svg id="rm-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></svg><div><div id="rm-dist"></div><div id="rm-label"></div></div></div>
+    <div class="rm-speed"><div id="rm-speed">0.0</div><div id="rm-unit">km/h</div></div>
+    <div id="rm-reach"></div>
+    <div class="rm-grid">
+      <div><small>Akku</small><b id="rm-batt">–</b></div>
+      <div><small>Hatótáv km</small><b id="rm-range">–</b></div>
+      <div><small>Célig</small><b id="rm-left">–</b></div>
+    </div>
+    <div class="rm-grid rm-ctrl">
+      <button id="rm-minus">−</button>
+      <div><small>Rásegítés</small><b id="rm-assist">–</b></div>
+      <button id="rm-plus">+</button>
+    </div>
+    <button id="rm-light">Lámpa</button>
   </div>
 
   <script>
@@ -714,6 +775,8 @@
           if (d[7] <= 100) $('tel-battery').textContent = d[7];
           $('tel-odo').textContent = (u32(15) / 100).toFixed(1);
           if (d[7] <= 100) updateRange(d[7], u32(15) / 100);
+          state.lastTel = Date.now();
+          if (kmh <= 99.9) updateTrip(kmh, u32(15) / 100);
           addLog('rx', `Telemetria: ${kmh.toFixed(1)} km/h, rásegítés=${d[5]}, akku=${d[7]}%, lámpa=${state.lightOn ? 'BE' : 'KI'}, trip=${(u32(11) / 100).toFixed(1)} km`, bytes);
         } else {
           addLog('rx', `Telemetria (PARAM=0x${parsed.param.toString(16)})`, bytes);
@@ -1027,7 +1090,7 @@
     initUI();
 
     // ===== Hátralévő hatótáv =====
-    const range = { samples: [], soc: null, anchor: null, learned: null };
+    const range = { samples: [], km: null, soc: null, anchor: null, learned: null };
     const BAT_FIELDS = ['bat-v', 'bat-ah', 'bat-whkm', 'bat-soc'];
     const numVal = (id) => {
       const el = $(id), n = parseFloat(el.value);
@@ -1046,13 +1109,15 @@
       const soc = manual ?? range.soc;
       const whkm = range.learned ?? numVal('bat-whkm');
       if (v === null || ah === null || whkm === null) {
+        range.km = null;
         $('range-km').textContent = '–';
         $('range-info').textContent = 'Írd be az akku adatait és a fogyasztást.';
         return;
       }
       const full = v * ah;
       const source = range.learned ? 'mért' : 'beállított';
-      $('range-km').textContent = soc === null ? '–' : Math.round(full * soc / 100 / whkm);
+      range.km = soc === null ? null : full * soc / 100 / whkm;
+      $('range-km').textContent = range.km === null ? '–' : Math.round(range.km);
       $('range-info').textContent = (soc === null ? 'Csatlakozz, vagy írd be a töltöttséget. ' : `${Math.round(full * soc / 100)} Wh maradt (${Math.round(soc)}%). `)
         + `Fogyasztás: ${whkm.toFixed(1)} Wh/km (${source}). Teli akkuval kb. ${Math.round(full / whkm)} km.`;
     }
@@ -1136,7 +1201,41 @@
       if (ride.route) track();
     }
 
-    function setDest(lat, lon) {
+    const store = {
+      get: (k, def) => { try { return JSON.parse(localStorage.getItem(k)) ?? def; } catch { return def; } },
+      set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+    };
+    const destButton = (label, onClick) => {
+      const b = document.createElement('button');
+      b.className = 'block w-full text-left text-sm bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 truncate';
+      b.textContent = label;
+      b.onclick = onClick;
+      return b;
+    };
+
+    function showRecent() {
+      $('recent-list').replaceChildren(...store.get('recent', []).map(r => destButton('🕘 ' + r.name, () => setDest(r.lat, r.lon, r.name))));
+    }
+
+    function useFav(key, label) {
+      const f = store.get('fav', {})[key];
+      if (!f) return say(`${label} még nincs elmentve. Válassz célt, majd mentsd el lent.`);
+      setDest(f[0], f[1]);
+    }
+
+    function saveFav(key, label) {
+      const at = ride.dest || ride.pos;
+      if (!at) { startGps(); return say('Még nincs cél vagy GPS helyzet. Próbáld újra pár másodperc múlva.'); }
+      store.set('fav', { ...store.get('fav', {}), [key]: at });
+      say(`${label} elmentve.`);
+    }
+
+    function setDest(lat, lon, name) {
+      if (name) {
+        const rest = store.get('recent', []).filter(r => r.name !== name);
+        store.set('recent', [{ lat, lon, name }, ...rest].slice(0, 5));
+        showRecent();
+      }
       ride.dest = [lat, lon];
       ride.route = null;
       $('dest-results').innerHTML = '';
@@ -1162,7 +1261,7 @@
           const b = document.createElement('button');
           b.className = 'block w-full text-left text-sm bg-slate-800 rounded-lg px-3 py-2';
           b.textContent = item.display_name;
-          b.onclick = () => setDest(+item.lat, +item.lon);
+          b.onclick = () => setDest(+item.lat, +item.lon, item.display_name.split(',').slice(0, 3).join(','));
           $('dest-results').appendChild(b);
         });
       } catch (e) { say('Keresési hiba: ' + e.message); }
@@ -1269,14 +1368,20 @@
     }
 
     async function keepAwake() {
+      if (ride.lock && !ride.lock.released) return;
       try { ride.lock = await navigator.wakeLock?.request('screen'); } catch {}
+    }
+
+    function releaseIfIdle() {
+      if (ride.timer || !$('ride-mode').hidden) return;
+      ride.lock?.release();
+      ride.lock = null;
     }
 
     function endRide() {
       clearInterval(ride.timer);
       ride.timer = null;
-      ride.lock?.release();
-      ride.lock = null;
+      releaseIfIdle();
     }
 
     async function arrive() {
@@ -1290,7 +1395,7 @@
     if (window.L) {
       ride.map = L.map('map').setView([47.4979, 19.0402], 12);
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(ride.map);
-      ride.map.on('click', e => { if (!ride.timer) setDest(e.latlng.lat, e.latlng.lng); });
+      ride.map.on('click', e => { if (!ride.timer) setDest(e.latlng.lat, e.latlng.lng, `Térképpont ${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`); });
     }
     $('btn-dest-search').onclick = searchDest;
     $('dest-input').onkeydown = (e) => { if (e.key === 'Enter') searchDest(); };
@@ -1303,10 +1408,171 @@
     };
     $('btn-ride-stop').onclick = () => {
       endRide();
+      finishTrip();
       writeFrame(stopFrame(), 'Navigáció leállítása').then(() => disconnectDevice());
       say('Navigáció leállítva és lecsatlakozva. Új úthoz nyomj a Csatlakozás gombra.');
     };
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && ride.timer) keepAwake(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && (ride.timer || !$('ride-mode').hidden)) keepAwake(); });
+
+    // ===== Útnapló =====
+    const trips = { list: store.get('trips', []), cur: store.get('trip', null) };
+    const PAUSE_LIMIT = 5 * 60 * 1000;
+
+    function updateTrip(kmh, odo) {
+      const now = Date.now();
+      closeIdleTrip();
+      let t = trips.cur;
+      if (!t) {
+        if (kmh < 3) return;
+        t = trips.cur = { start: now, odo0: odo, odo, moving: 0, max: kmh, soc0: range.soc, soc: range.soc, lastTs: now, lastMove: now };
+      }
+      const dt = (now - t.lastTs) / 1000;
+      if (kmh >= 2) {
+        if (dt < 15) t.moving += dt;
+        t.lastMove = now;
+      }
+      t.max = Math.max(t.max, kmh);
+      t.odo = odo;
+      t.soc = range.soc;
+      t.lastTs = now;
+      store.set('trip', t);
+    }
+
+    function closeIdleTrip() {
+      if (trips.cur && Date.now() - trips.cur.lastMove > PAUSE_LIMIT) finishTrip();
+    }
+
+    function tripData(t) {
+      const cap = (numVal('bat-v') || 0) * (numVal('bat-ah') || 0);
+      const drop = t.soc0 === null || t.soc === null ? 0 : t.soc0 - t.soc;
+      return { start: t.start, km: t.odo - t.odo0, moving: t.moving, max: t.max, wh: drop >= 2 && cap ? drop / 100 * cap : null };
+    }
+
+    function finishTrip() {
+      if (!trips.cur) return;
+      const done = tripData(trips.cur);
+      if (done.km >= 0.2) trips.list = [done, ...trips.list].slice(0, 50);
+      trips.cur = null;
+      store.set('trips', trips.list);
+      store.set('trip', null);
+      showTrips();
+    }
+
+    function showTrips() {
+      const card = (t, live) => {
+        const el = document.createElement('div');
+        el.className = 'bg-slate-900/80 border border-slate-800 rounded-xl p-3 text-sm';
+        const head = document.createElement('div');
+        head.className = 'font-bold';
+        head.textContent = new Date(t.start).toLocaleString('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+          + ` · ${t.km.toFixed(2)} km` + (live ? ' · folyamatban' : '');
+        const body = document.createElement('div');
+        body.className = 'text-xs text-slate-400';
+        const avg = t.moving > 30 ? (t.km / (t.moving / 3600)).toFixed(1) : '–';
+        body.textContent = `Menetidő ${Math.round(t.moving / 60)} perc · átlag ${avg} km/h · max ${t.max.toFixed(1)} km/h`
+          + (t.wh === null ? '' : ` · kb. ${Math.round(t.wh)} Wh` + (t.km >= 1 ? ` (${(t.wh / t.km).toFixed(1)} Wh/km)` : ''));
+        el.append(head, body);
+        return el;
+      };
+      const rows = trips.list.map(t => card(t, false));
+      if (trips.cur) rows.unshift(card(tripData(trips.cur), true));
+      if (!rows.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-xs text-slate-500';
+        empty.textContent = 'Még nincs mentett út. Magától indul, amikor elindulsz a csatlakoztatott biciklivel.';
+        rows.push(empty);
+      }
+      $('trip-list').replaceChildren(...rows);
+    }
+
+    // ===== „Eléred a célt?” =====
+    function reach() {
+      if (!ride.route || range.km === null) return null;
+      const left = Math.max(0, ride.route.total - (ride.route.s || 0)) / 1000;
+      const have = `célig ${left.toFixed(1)} km, akkuval kb. ${Math.round(range.km)} km`;
+      if (left > range.km) return { color: '#fb7185', text: `⚠ Nem éred el: ${have}.` };
+      if (left > range.km * 0.8) return { color: '#fbbf24', text: `⚠ Szűkösen éred el: ${have}.` };
+      return { color: '#34d399', text: `✓ Eléred: ${have}.` };
+    }
+
+    // ===== Menet mód =====
+    function refreshView() {
+      const r = reach();
+      $('reach-info').hidden = !r;
+      if (r) { $('reach-info').textContent = r.text; $('reach-info').style.color = r.color; }
+      if ($('ride-mode').hidden) return;
+
+      const fresh = state.connected && state.lastTel && Date.now() - state.lastTel < 15000;
+      $('rm-status').textContent = !state.connected ? 'Nincs kapcsolat a kijelzővel' : fresh ? '' : 'Nincs friss adat';
+      $('rm-speed').textContent = fresh ? $('tel-speed').textContent : '–';
+      $('rm-unit').textContent = $('tel-unit').textContent;
+      $('rm-assist').textContent = $('tel-assist').textContent;
+      const batt = $('tel-battery').textContent;
+      $('rm-batt').textContent = batt === '–' ? batt : batt + '%';
+      $('rm-range').textContent = $('range-km').textContent;
+      $('rm-light').textContent = state.lightOn === null ? 'Lámpa' : state.lightOn ? '💡 Lámpa BE – kikapcsolás' : 'Lámpa KI – bekapcsolás';
+      $('rm-reach').textContent = r ? r.text : '';
+      $('rm-reach').style.color = r ? r.color : '';
+
+      const nav = ride.timer && ride.route && ride.route.s !== undefined;
+      $('rm-turn').hidden = !nav;
+      $('rm-left').textContent = ride.route ? fmtDist(Math.max(0, ride.route.total - (ride.route.s || 0))) : '–';
+      if (nav) {
+        const next = upcoming().list[0], m = getManeuver(next.code);
+        $('rm-arrow').innerHTML = m.svg;
+        $('rm-dist').textContent = fmtDist(next.d);
+        $('rm-label').textContent = m.label;
+      }
+    }
+
+    function stepAssist(by) {
+      const now = parseInt($('tel-assist').textContent, 10);
+      if (!state.connected || !Number.isFinite(now)) return;
+      document.querySelector(`.assist-btn[data-assist="${Math.max(0, Math.min(5, now + by))}"]`).click();
+      refreshView();
+    }
+
+    $('btn-mode-open').onclick = () => {
+      $('ride-mode').hidden = false;
+      document.documentElement.requestFullscreen?.().catch(() => {});
+      keepAwake();
+      startGps();
+      refreshView();
+    };
+    $('rm-close').onclick = () => {
+      $('ride-mode').hidden = true;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      releaseIfIdle();
+    };
+    $('rm-minus').onclick = () => stepAssist(-1);
+    $('rm-plus').onclick = () => stepAssist(1);
+    $('rm-light').onclick = () => setLight(state.lightOn !== true);
+
+    $('btn-fav-home').onclick = () => useFav('home', 'Otthon');
+    $('btn-fav-work').onclick = () => useFav('work', 'Munka');
+    $('btn-save-home').onclick = () => saveFav('home', 'Otthon');
+    $('btn-save-work').onclick = () => saveFav('work', 'Munka');
+    $('btn-trip-end').onclick = finishTrip;
+    let clearArmed = null;
+    $('btn-trip-clear').onclick = () => {
+      const b = $('btn-trip-clear');
+      if (!clearArmed) {
+        b.textContent = 'Biztos? Nyomd meg újra';
+        clearArmed = setTimeout(() => { clearArmed = null; b.textContent = 'Napló törlése'; }, 3000);
+        return;
+      }
+      clearTimeout(clearArmed);
+      clearArmed = null;
+      b.textContent = 'Napló törlése';
+      trips.list = [];
+      store.set('trips', []);
+      showTrips();
+    };
+
+    showRecent();
+    closeIdleTrip();
+    showTrips();
+    setInterval(() => { closeIdleTrip(); if (trips.cur) showTrips(); refreshView(); }, 1000);
 
     // Életben tartás: idő írása a kijelzőnek 4 mp-enként
     setInterval(() => {
