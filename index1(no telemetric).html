@@ -1,0 +1,1383 @@
+<!DOCTYPE html>
+<html lang="hu" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>B02NU / EKD01 Cockpit – Web Bluetooth</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            cockpit: {
+              bg: '#090d14',
+              card: '#111827',
+              cardHover: '#162033',
+              border: '#1f293d',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #090d14;
+      color: #f1f5f9;
+      background-image:
+        radial-gradient(circle at 15% 0%, rgba(16, 185, 129, 0.08), transparent 35%),
+        radial-gradient(circle at 85% 10%, rgba(6, 182, 212, 0.08), transparent 35%);
+    }
+    .status-glow-disconnected { box-shadow: 0 0 12px rgba(100, 116, 139, 0.35); }
+    .status-glow-connecting { box-shadow: 0 0 16px rgba(245, 158, 11, 0.55); }
+    .status-glow-handshaking { box-shadow: 0 0 16px rgba(6, 182, 212, 0.65); }
+    .status-glow-connected { box-shadow: 0 0 18px rgba(16, 185, 129, 0.75); }
+    /* Custom scrollbar for log console */
+    #log-container::-webkit-scrollbar { width: 8px; height: 8px; }
+    #log-container::-webkit-scrollbar-track { background: #0b1120; border-radius: 6px; }
+    #log-container::-webkit-scrollbar-thumb { background: #334155; border-radius: 6px; }
+    #log-container::-webkit-scrollbar-thumb:hover { background: #475569; }
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button { opacity: 1; }
+  </style>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+</head>
+<body class="min-h-screen font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+  <!-- Main App Container -->
+  <div class="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+
+    <!-- Top Connection Bar -->
+    <header class="bg-cockpit-card/90 backdrop-blur border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-xl">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <!-- Brand & Status -->
+        <div class="flex items-start sm:items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 border border-emerald-500/30 flex items-center justify-center shrink-0">
+            <svg class="w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="5.5" cy="17.5" r="3.5"/>
+              <circle cx="18.5" cy="17.5" r="3.5"/>
+              <path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm-3 11.5V14l-3-3 4-3 2 3h2"/>
+            </svg>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">B02NU / EKD01 Cockpit</h1>
+              <span id="status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 status-glow-disconnected transition-all">
+                <span id="status-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+                <span id="status-text">Szétkapcsolva</span>
+              </span>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+              Eszköz: <span id="device-name" class="text-slate-200 font-medium">Nincs kiválasztva</span>
+              <span id="init-info" class="hidden sm:inline text-slate-500 ml-2">• Nordic UART (fordított)</span>
+            </p>
+          </div>
+        </div>
+
+        <!-- Connect / Disconnect Actions -->
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button id="btn-connect-filtered" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white font-semibold text-sm transition shadow-lg shadow-emerald-950/50 cursor-pointer">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg>
+            Csatlakozás (B02NU / EKD01)
+          </button>
+          <button id="btn-connect-all" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-slate-200 border border-slate-700 font-medium text-sm transition cursor-pointer">
+            Összes eszköz mutatása
+          </button>
+          <button id="btn-disconnect" class="hidden flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 font-semibold text-sm transition cursor-pointer">
+            Szétkapcsolás
+          </button>
+        </div>
+      </div>
+
+      <!-- Handshake Options Strip -->
+      <div class="mt-3.5 pt-3 border-t border-cockpit-border flex flex-wrap items-center justify-between gap-3 text-xs">
+        <label class="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
+          <input id="chk-skip-handshake" type="checkbox" class="w-4 h-4 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500/40" />
+          <span>Kézfogás kihagyása / Csak kézi teszt</span>
+        </label>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-manual-handshake" disabled class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/30 text-cyan-300 font-medium transition cursor-pointer">
+            Kézfogás (AES-128) újrafuttatása
+          </button>
+          <button id="btn-read-info" disabled class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700 text-slate-300 font-medium transition cursor-pointer">
+            Eszközadatok kiolvasása
+          </button>
+        </div>
+      </div>
+
+      <!-- Inline Notification Banner (no alert()) -->
+      <div id="banner" class="hidden mt-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium border flex items-center justify-between gap-3">
+        <span id="banner-text"></span>
+        <button id="banner-close" class="text-current opacity-70 hover:opacity-100 cursor-pointer">&times;</button>
+      </div>
+    </header>
+
+    <section class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-lg space-y-3">
+      <h2 class="text-lg font-bold">Navigáció a kijelzőre</h2>
+      <div class="flex gap-2">
+        <input id="dest-input" type="search" placeholder="Hová mész?" class="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-xl px-3 py-3 text-base" />
+        <button id="btn-dest-search" class="px-4 py-3 rounded-xl bg-cyan-600 font-semibold">Keresés</button>
+      </div>
+      <div id="dest-results" class="space-y-1"></div>
+      <p id="gps-status" class="font-semibold text-emerald-300">Írd be a célt, vagy bökj a térképre.</p>
+      <div id="map" class="h-72 rounded-xl overflow-hidden relative z-0"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btn-ride-start" class="py-4 rounded-xl bg-emerald-600 font-bold">Indulás</button>
+        <button id="btn-ride-stop" class="py-4 rounded-xl bg-slate-800 border border-slate-700 font-bold">Leállítás</button>
+      </div>
+    </section>
+
+    <!-- Main Dashboard Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- Left Column: Telemetry & Control -->
+      <div class="lg:col-span-5 space-y-5">
+
+        <!-- 1. Élő Telemetria -->
+        <section class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-lg">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              Élő Telemetria
+            </h2>
+            <span class="text-[11px] font-mono text-slate-500">SUB 0x06</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <!-- Speed -->
+            <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5">
+              <div class="text-xs text-slate-400 font-medium">Sebesség</div>
+              <div class="mt-1 flex items-baseline gap-1.5">
+                <span id="tel-speed" class="text-3xl sm:text-4xl font-extrabold font-mono text-white tracking-tight">0.0</span>
+                <span id="tel-unit" class="text-xs font-semibold text-emerald-400">km/h</span>
+              </div>
+            </div>
+
+            <!-- Assist -->
+            <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5">
+              <div class="text-xs text-slate-400 font-medium">Rásegítés</div>
+              <div class="mt-1 flex items-baseline gap-1.5">
+                <span id="tel-assist" class="text-3xl sm:text-4xl font-extrabold font-mono text-cyan-400">–</span>
+                <span class="text-xs font-semibold text-slate-500">/ 5</span>
+              </div>
+            </div>
+
+            <!-- Odometer -->
+            <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5">
+              <div class="text-xs text-slate-400 font-medium">Összes táv (ODO)</div>
+              <div class="mt-1 flex items-baseline gap-1.5">
+                <span id="tel-odo" class="text-xl sm:text-2xl font-bold font-mono text-slate-100">0.00</span>
+                <span class="text-xs font-medium text-slate-400">km</span>
+              </div>
+            </div>
+
+            <!-- Battery (unvalidated warning per PROTOCOL.md rev 1.2) -->
+            <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5" title="A PROTOCOL.md v1.2 alapján a PARAM 0x09 +6 offset érték nem hitelesített (élő mérésben előfordult >100 érték is).">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs text-slate-400 font-medium">Akkumulátor</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">nem hitelesített</span>
+              </div>
+              <div class="mt-1 flex items-baseline gap-1.5">
+                <span id="tel-battery" class="text-xl sm:text-2xl font-bold font-mono text-amber-300">–</span>
+                <span class="text-xs font-medium text-slate-400">%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Read Metadata -->
+          <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
+            <div class="bg-slate-900/50 rounded-lg px-2.5 py-1.5">
+              <span class="text-slate-500">Eszköz név:</span>
+              <span id="meta-device-name" class="text-slate-200 font-mono ml-1">–</span>
+            </div>
+            <div class="bg-slate-900/50 rounded-lg px-2.5 py-1.5">
+              <span class="text-slate-500">Modell:</span>
+              <span id="meta-model-name" class="text-slate-200 font-mono ml-1">–</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Vezérlés -->
+        <section class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-lg space-y-5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-cyan-400"></span>
+              Vezérlés
+            </h2>
+            <span class="text-[11px] font-mono text-slate-500">TARGET 0xA5</span>
+          </div>
+
+          <!-- Assist Level 0-5 -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold text-slate-300">Rásegítési fokozat</span>
+              <span class="text-[11px] font-mono text-slate-500">0xA4</span>
+            </div>
+            <div class="grid grid-cols-6 gap-2" id="assist-buttons">
+              <button data-assist="0" class="assist-btn py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-sm text-slate-200 transition cursor-pointer">0</button>
+              <button data-assist="1" class="assist-btn py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-sm text-slate-200 transition cursor-pointer">1</button>
+              <button data-assist="2" class="assist-btn py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-sm text-slate-200 transition cursor-pointer">2</button>
+              <button data-assist="3" class="assist-btn py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-sm text-slate-200 transition cursor-pointer">3</button>
+              <button data-assist="4" class="assist-btn py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-sm text-slate-200 transition cursor-pointer">4</button>
+              <button data-assist="5" class="assist-btn py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-sm text-slate-200 transition cursor-pointer">5</button>
+            </div>
+          </div>
+
+          <!-- Light (Inverted payload per PROTOCOL.md rev 1.2) -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold text-slate-300">Világítás <span class="text-slate-500 font-normal">(invertált: 00 00 = BE)</span></span>
+              <span class="text-[11px] font-mono text-slate-500">0xA6</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button id="btn-light-on" class="py-2.5 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-semibold text-sm flex items-center justify-center gap-2 transition cursor-pointer">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                Lámpa BE
+              </button>
+              <button id="btn-light-off" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold text-sm flex items-center justify-center gap-2 transition cursor-pointer">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                Lámpa KI
+              </button>
+            </div>
+          </div>
+
+          <!-- Brightness 1-5 -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold text-slate-300">Háttérvilágítás fényereje</span>
+              <span class="text-[11px] font-mono text-slate-500">0xA7</span>
+            </div>
+            <div class="grid grid-cols-5 gap-2" id="brightness-buttons">
+              <button data-brightness="1" class="brightness-btn py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-semibold text-sm text-slate-200 transition cursor-pointer">1</button>
+              <button data-brightness="2" class="brightness-btn py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-semibold text-sm text-slate-200 transition cursor-pointer">2</button>
+              <button data-brightness="3" class="brightness-btn py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-semibold text-sm text-slate-200 transition cursor-pointer">3</button>
+              <button data-brightness="4" class="brightness-btn py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-semibold text-sm text-slate-200 transition cursor-pointer">4</button>
+              <button data-brightness="5" class="brightness-btn py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-semibold text-sm text-slate-200 transition cursor-pointer">5</button>
+            </div>
+          </div>
+
+          <!-- Unit & Time Sync -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-semibold text-slate-300">Mértékegység</span>
+                <span class="text-[11px] font-mono text-slate-500">0xE0</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-unit-kmh" class="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-semibold text-xs text-slate-200 transition cursor-pointer">km/h</button>
+                <button id="btn-unit-mph" class="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-semibold text-xs text-slate-200 transition cursor-pointer">mph</button>
+              </div>
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-semibold text-slate-300">Rendszeróra</span>
+                <span class="text-[11px] font-mono text-slate-500">0x10 / 0x3E</span>
+              </div>
+              <button id="btn-sync-time" class="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-semibold text-xs text-cyan-300 transition cursor-pointer">
+                Idő szinkronizálása
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Navigation Tester -->
+      <div class="lg:col-span-7 space-y-5">
+        <section class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-lg">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              Navigáció Tesztelő (Turn-by-Turn)
+            </h2>
+            <span class="text-[11px] font-mono text-slate-500">TARGET 0xF1 / SUB 0x03</span>
+          </div>
+
+          <!-- Live Visual Preview Card -->
+          <div class="bg-gradient-to-br from-slate-900 to-slate-950 border border-emerald-500/30 rounded-2xl p-4 sm:p-5 mb-5 flex items-center justify-between gap-4 shadow-inner">
+            <div class="flex items-center gap-4">
+              <div id="preview-arrow-box" class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+                <!-- Dynamic SVG arrow injected by JS -->
+              </div>
+              <div>
+                <div class="text-xs font-semibold uppercase tracking-wider text-emerald-400/90" id="preview-maneuver-label">Egyenesen</div>
+                <div class="text-3xl sm:text-4xl font-extrabold font-mono text-white mt-0.5">
+                  <span id="preview-cur-dist">150</span> <span class="text-lg text-slate-400 font-semibold">m</span>
+                </div>
+                <div class="text-xs text-slate-400 mt-1">
+                  Következő: <span id="preview-next-label" class="text-slate-200 font-medium">Jobbra</span> (<span id="preview-next-dist">400</span> m)
+                </div>
+              </div>
+            </div>
+            <div class="text-right hidden sm:block">
+              <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Hátralévő táv</div>
+              <div id="preview-total-dist" class="text-xl font-bold font-mono text-cyan-300 mt-0.5">15.2 km</div>
+              <div class="text-[11px] font-mono text-slate-500 mt-1">SEQ: <span id="preview-seq" class="text-slate-300">0</span></div>
+            </div>
+          </div>
+
+          <!-- Inputs Grid -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-5">
+            <!-- Current Maneuver -->
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-3 space-y-2">
+              <label class="block text-xs font-semibold text-emerald-400">1. Aktuális manőver</label>
+              <select id="nav-cur-man" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"></select>
+              <div class="flex items-center gap-2">
+                <input id="nav-cur-dist" type="number" min="0" max="16777215" value="150" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-emerald-500" />
+                <span class="text-xs text-slate-400 shrink-0">méter</span>
+              </div>
+            </div>
+
+            <!-- Next Maneuver -->
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-3 space-y-2">
+              <label class="block text-xs font-semibold text-cyan-400">2. Következő manőver</label>
+              <select id="nav-next-man" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"></select>
+              <div class="flex items-center gap-2">
+                <input id="nav-next-dist" type="number" min="0" max="16777215" value="400" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-500" />
+                <span class="text-xs text-slate-400 shrink-0">méter</span>
+              </div>
+            </div>
+
+            <!-- Next-Next Maneuver -->
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-3 space-y-2">
+              <label class="block text-xs font-semibold text-slate-300">3. Azutáni manőver</label>
+              <select id="nav-nnext-man" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-slate-500"></select>
+              <div class="flex items-center gap-2">
+                <input id="nav-nnext-dist" type="number" min="0" max="16777215" value="1200" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-slate-500" />
+                <span class="text-xs text-slate-400 shrink-0">méter</span>
+              </div>
+            </div>
+
+            <!-- Total Distance -->
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-3 space-y-2 flex flex-col justify-between">
+              <label class="block text-xs font-semibold text-slate-300">Teljes hátralévő távolság</label>
+              <div class="flex items-center gap-2">
+                <input id="nav-total-dist" type="number" min="0" max="4294967295" value="15234" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-emerald-500" />
+                <span class="text-xs text-slate-400 shrink-0">méter</span>
+              </div>
+              <p class="text-[11px] text-slate-500">18 bájtos keret (27 bájt összesen). A kijelző folyamatos 2 mp-es adást vár.</p>
+            </div>
+          </div>
+
+          <!-- Nav Action Buttons -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button id="btn-nav-once" class="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition cursor-pointer">
+              Egyszeri küldés
+            </button>
+            <button id="btn-nav-stream" class="py-2.5 px-4 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 font-semibold text-sm transition cursor-pointer">
+              Folyamatos küldés (2 mp)
+            </button>
+            <button id="btn-nav-arrive" class="py-2.5 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-semibold text-sm transition cursor-pointer">
+              Érkezés (3× burst)
+            </button>
+            <button id="btn-nav-stop" class="py-2.5 px-4 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 font-semibold text-sm transition cursor-pointer">
+              Navigáció leállítása
+            </button>
+          </div>
+        </section>
+
+        <!-- 4. Konzol / BLE Log (Debugger) -->
+        <section class="bg-cockpit-card border border-cockpit-border rounded-2xl p-4 sm:p-5 shadow-lg">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+              Konzol / BLE Napló
+            </h2>
+            <div class="flex items-center gap-2">
+              <button id="btn-log-copy" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition cursor-pointer">
+                Log másolása
+              </button>
+              <button id="btn-log-clear" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition cursor-pointer">
+                Log törlése
+              </button>
+            </div>
+          </div>
+
+          <!-- Log Output -->
+          <div id="log-container" class="bg-[#070b12] border border-slate-800 rounded-xl p-3 h-56 overflow-y-auto font-mono text-[11px] sm:text-xs space-y-1.5 leading-relaxed">
+            <div class="text-slate-500">Készen áll. Használd a fenti „Csatlakozás (B02NU / EKD01)” gombot Chrome-ban.</div>
+          </div>
+
+          <!-- Raw HEX Sender -->
+          <div class="mt-3 pt-3 border-t border-slate-800 flex flex-col sm:flex-row gap-2">
+            <input id="raw-hex-input" type="text" placeholder="Nyers HEX (pl. 55 AA 01 11 A5 01 A4 01 vagy A5 01 A4 01)" class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
+            <label class="inline-flex items-center gap-1.5 text-xs text-slate-400 px-1 shrink-0 cursor-pointer select-none">
+              <input id="chk-raw-checksum" type="checkbox" checked class="w-3.5 h-3.5 rounded border-slate-600 bg-slate-800 text-cyan-500" />
+              Auto CS1/CS2
+            </label>
+            <button id="btn-raw-send" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-cyan-300 transition cursor-pointer shrink-0">
+              Küldés
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <footer class="text-center text-xs text-slate-500 pb-2">
+      Web Bluetooth API szükséges (Google Chrome Androidon vagy PC-n). Protokoll alap: <span class="font-mono text-slate-400">PROTOCOL.md v1.3</span>
+    </footer>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. PROTOCOL CONSTANTS & AES-128-ECB (EXACTLY from init-client.js)
+    // =========================================================================
+    const NUS_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+    // EKD01 / B02NU reversed NUS roles:
+    // TX (6e400002) = WriteWithResponse (phone -> display)
+    // RX (6e400003) = Notify (display -> phone)
+    const NUS_TX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+    const NUS_RX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+
+    const AES_KEY = new Uint8Array([50, 67, 84, 68, 85, 52, 48, 113, 78, 121, 67, 103, 84, 106, 98, 49]); // "2CTDU40qNyCgTjb1"
+
+    const AES_SBOX = [
+      0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+      0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+      0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+      0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+      0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+      0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+      0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+      0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+      0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+      0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+      0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+      0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+      0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+      0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+      0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+      0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
+    ];
+
+    function aesKeyExpansion(key) {
+      const rcon = [0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36];
+      const w = new Uint8Array(176);
+      for (let i = 0; i < 16; i++) w[i] = key[i];
+      for (let i = 4; i < 44; i++) {
+        let temp = [w[(i-1)*4], w[(i-1)*4+1], w[(i-1)*4+2], w[(i-1)*4+3]];
+        if (i % 4 === 0) {
+          const t = temp[0];
+          temp[0] = AES_SBOX[temp[1]] ^ rcon[i/4-1];
+          temp[1] = AES_SBOX[temp[2]];
+          temp[2] = AES_SBOX[temp[3]];
+          temp[3] = AES_SBOX[t];
+        }
+        for (let j = 0; j < 4; j++) w[i*4+j] = w[(i-4)*4+j] ^ temp[j];
+      }
+      return w;
+    }
+    function aesAddRoundKey(state, w, r) { for (let i = 0; i < 16; i++) state[i] ^= w[r*16+i]; }
+    function aesSubBytes(state) { for (let i = 0; i < 16; i++) state[i] = AES_SBOX[state[i]]; }
+    function aesShiftRows(state) {
+      const t = state[1]; state[1]=state[5]; state[5]=state[9]; state[9]=state[13]; state[13]=t;
+      const t2 = [state[2],state[6],state[10],state[14]]; state[2]=state[10]; state[6]=state[14]; state[10]=t2[0]; state[14]=t2[1];
+      const t3 = state[15]; state[15]=state[11]; state[11]=state[7]; state[7]=state[3]; state[3]=t3;
+    }
+    function gf2(a, b) {
+      let r = 0;
+      for (let i = 0; i < 8; i++) { if (b & 1) r ^= a; const h = a & 0x80; a = (a << 1) & 0xFF; if (h) a ^= 0x1b; b >>= 1; }
+      return r;
+    }
+    function aesMixColumns(state) {
+      for (let c = 0; c < 4; c++) {
+        const i = c*4; const a = [state[i],state[i+1],state[i+2],state[i+3]];
+        state[i] = gf2(a[0],2)^gf2(a[1],3)^a[2]^a[3];
+        state[i+1] = a[0]^gf2(a[1],2)^gf2(a[2],3)^a[3];
+        state[i+2] = a[0]^a[1]^gf2(a[2],2)^gf2(a[3],3);
+        state[i+3] = gf2(a[0],3)^a[1]^a[2]^gf2(a[3],2);
+      }
+    }
+    function aesEncryptBlock(plaintext, key) {
+      const w = aesKeyExpansion(key);
+      const state = new Uint8Array(plaintext);
+      aesAddRoundKey(state, w, 0);
+      for (let round = 1; round < 10; round++) {
+        aesSubBytes(state); aesShiftRows(state); aesMixColumns(state); aesAddRoundKey(state, w, round);
+      }
+      aesSubBytes(state); aesShiftRows(state); aesAddRoundKey(state, w, 10);
+      return state;
+    }
+
+    // =========================================================================
+    // 2. FRAME ENVELOPE, CHECKSUM & PARSING (PROTOCOL.md §2)
+    // =========================================================================
+    function calcChecksums(bytes) {
+      let sum = 0;
+      for (const b of bytes) sum += b;
+      const cs1 = (0xFE - (sum & 0xFF)) & 0xFF;
+      const cs2 = (0x100 - ((sum >> 8) & 0xFF)) & 0xFF;
+      return [cs1, cs2];
+    }
+
+    function buildFrame(target, sub, param, payload = []) {
+      const p = Array.from(payload);
+      const pre = new Uint8Array([0x55, 0xAA, p.length, 0x11, target, sub, param, ...p]);
+      const [cs1, cs2] = calcChecksums(pre);
+      const out = new Uint8Array(pre.length + 2);
+      out.set(pre, 0);
+      out[pre.length] = cs1;
+      out[pre.length + 1] = cs2;
+      return out;
+    }
+
+    function toHex(bytes) {
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+    }
+
+    function decodeAscii(bytes) {
+      let s = '';
+      for (const b of bytes) {
+        if (b === 0) break;
+        if (b >= 32 && b <= 126) s += String.fromCharCode(b);
+      }
+      return s;
+    }
+
+    /**
+     * Per-frame RX-layout arbitration recipe (PROTOCOL.md §2.3)
+     * Layout A: [55, AA, LEN, cmd, 0x11, sub, param, payload(LEN), cs1, cs2] -> total LEN + 9
+     * Layout B: [55, AA, LEN, cmd, sub, param, payload(LEN), cs1, cs2]       -> total LEN + 8
+     */
+    function parseRxFrame(bytes) {
+      if (!bytes || bytes.length < 8) return null;
+      if (bytes[0] !== 0x55 || bytes[1] !== 0xAA) return null;
+      const len = bytes[2];
+
+      const tryLayout = (isLayoutA) => {
+        const headerLen = isLayoutA ? 7 : 6;
+        if (bytes.length !== headerLen + len + 2) return null;
+        const body = bytes.slice(0, headerLen + len);
+        const [cs1, cs2] = calcChecksums(body);
+        if (bytes[headerLen + len] !== cs1 || bytes[headerLen + len + 1] !== cs2) return null;
+        return {
+          layout: isLayoutA ? 'A' : 'B',
+          cmd: bytes[3],
+          sub: bytes[isLayoutA ? 5 : 4],
+          param: bytes[isLayoutA ? 6 : 5],
+          payload: bytes.slice(headerLen, headerLen + len),
+        };
+      };
+
+      if (bytes[4] === 0x11) {
+        return tryLayout(true) || tryLayout(false);
+      }
+      return tryLayout(false) || tryLayout(true);
+    }
+
+    // =========================================================================
+    // 3. MANEUVER DEFINITIONS (Hungarian + Arrow SVG)
+    // =========================================================================
+    const MANEUVERS = [
+      { code: 1,  label: 'Egyenesen',     short: '↑',  svg: '<path d="M12 19V5m0 0-5 5m5-5 5 5"/>' },
+      { code: 2,  label: 'Balra',         short: '←',  svg: '<path d="M19 12H5m0 0 5-5m-5 5 5 5"/>' },
+      { code: 3,  label: 'Jobbra',        short: '→',  svg: '<path d="M5 12h14m0 0-5-5m5 5-5 5"/>' },
+      { code: 4,  label: 'Enyhén balra',  short: '↖',  svg: '<path d="M17 17 7 7m0 0h8m-8 0v8"/>' },
+      { code: 5,  label: 'Enyhén jobbra', short: '↗',  svg: '<path d="M7 17 17 7m0 0H9m8 0v8"/>' },
+      { code: 6,  label: 'Élesen balra',  short: '↰',  svg: '<path d="M17 19V9a4 4 0 0 0-4-4H6m0 0 4-4M6 5l4 4"/>' },
+      { code: 7,  label: 'Élesen jobbra', short: '↱',  svg: '<path d="M7 19V9a4 4 0 0 1 4-4h7m0 0-4-4m4 4-4 4"/>' },
+      { code: 8,  label: 'Visszafordulás',short: '↺',  svg: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>' },
+      { code: 10, label: 'Érkezés',       short: '★',  svg: '<path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/>' },
+    ];
+
+    function getManeuver(code) {
+      return MANEUVERS.find(m => m.code === Number(code)) || MANEUVERS[0];
+    }
+
+    // =========================================================================
+    // 4. APPLICATION STATE & DOM HELPERS
+    // =========================================================================
+    const state = {
+      device: null,
+      server: null,
+      service: null,
+      txChar: null,
+      rxChar: null,
+      connected: false,
+      writeQueue: Promise.resolve(),
+      seq: 0,
+      navTimer: null,
+      pendingMatcher: null,
+      logs: [],
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showBanner(msg, type = 'info') {
+      const el = $('banner');
+      const txt = $('banner-text');
+      el.classList.remove('hidden', 'bg-emerald-500/15', 'border-emerald-500/40', 'text-emerald-200', 'bg-rose-500/15', 'border-rose-500/40', 'text-rose-200', 'bg-amber-500/15', 'border-amber-500/40', 'text-amber-200', 'bg-cyan-500/15', 'border-cyan-500/40', 'text-cyan-200');
+      if (type === 'error') el.classList.add('bg-rose-500/15', 'border-rose-500/40', 'text-rose-200');
+      else if (type === 'success') el.classList.add('bg-emerald-500/15', 'border-emerald-500/40', 'text-emerald-200');
+      else if (type === 'warn') el.classList.add('bg-amber-500/15', 'border-amber-500/40', 'text-amber-200');
+      else el.classList.add('bg-cyan-500/15', 'border-cyan-500/40', 'text-cyan-200');
+      txt.textContent = msg;
+    }
+
+    function setStatus(mode, label) {
+      const badge = $('status-badge');
+      const dot = $('status-dot');
+      const text = $('status-text');
+      text.textContent = label;
+      badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border transition-all ';
+      dot.className = 'w-2 h-2 rounded-full ';
+
+      if (mode === 'connected') {
+        badge.className += 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 status-glow-connected';
+        dot.className += 'bg-emerald-400';
+      } else if (mode === 'handshaking') {
+        badge.className += 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 status-glow-handshaking';
+        dot.className += 'bg-cyan-400 animate-pulse';
+      } else if (mode === 'connecting') {
+        badge.className += 'bg-amber-500/15 text-amber-300 border-amber-500/40 status-glow-connecting';
+        dot.className += 'bg-amber-400 animate-pulse';
+      } else {
+        badge.className += 'bg-slate-800 text-slate-300 border-slate-700 status-glow-disconnected';
+        dot.className += 'bg-slate-400';
+      }
+
+      const isConn = mode === 'connected' || mode === 'handshaking';
+      $('btn-disconnect').classList.toggle('hidden', !isConn);
+      $('btn-manual-handshake').disabled = !isConn;
+      $('btn-read-info').disabled = !isConn;
+    }
+
+    function addLog(dir, msg, bytes = null) {
+      const now = new Date();
+      const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+      const hex = bytes ? toHex(bytes) : '';
+      const entry = { ts, dir, msg, hex };
+      state.logs.push(entry);
+      if (state.logs.length > 400) state.logs.shift();
+
+      const container = $('log-container');
+      const row = document.createElement('div');
+      row.className = 'flex flex-wrap gap-x-2 border-b border-slate-900/80 pb-1';
+      let color = 'text-slate-300';
+      let tag = 'INFO';
+      if (dir === 'tx') { color = 'text-cyan-400'; tag = 'TX →'; }
+      else if (dir === 'rx') { color = 'text-emerald-400'; tag = '← RX'; }
+      else if (dir === 'err') { color = 'text-rose-400'; tag = 'HIBA'; }
+      else if (dir === 'warn') { color = 'text-amber-300'; tag = 'FIGY'; }
+
+      row.innerHTML = `<span class="text-slate-600 shrink-0">[${ts}]</span> <span class="${color} font-semibold shrink-0">${tag}</span> <span class="text-slate-200">${escapeHtml(msg)}</span>${hex ? ` <span class="text-slate-400 break-all">${hex}</span>` : ''}`;
+      container.appendChild(row);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // =========================================================================
+    // 5. WEB BLUETOOTH CORE (Serialized Write Queue + RX Handling)
+    // =========================================================================
+    function writeFrame(bytes, desc = 'Keret küldése') {
+      if (!state.txChar || !state.connected) {
+        addLog('warn', `Nincs kapcsolat – ${desc} kihagyva.`);
+        return Promise.resolve(false);
+      }
+      const p = state.writeQueue.then(async () => {
+        try {
+          addLog('tx', desc, bytes);
+          await state.txChar.writeValueWithResponse(bytes);
+          return true;
+        } catch (err) {
+          addLog('err', `Írási hiba (${desc}): ${err.message}`);
+          return false;
+        }
+      });
+      state.writeQueue = p.catch(() => {});
+      return p;
+    }
+
+    function sendAndWait(frame, desc, matchFn, timeoutMs = 2000) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (state.pendingMatcher && state.pendingMatcher.timer === timer) {
+            state.pendingMatcher = null;
+          }
+          reject(new Error(`Időtúllépés (${timeoutMs} ms): ${desc}`));
+        }, timeoutMs);
+
+        state.pendingMatcher = { matchFn, resolve, reject, timer };
+        writeFrame(frame, desc).then((ok) => {
+          if (!ok) {
+            clearTimeout(timer);
+            if (state.pendingMatcher && state.pendingMatcher.timer === timer) state.pendingMatcher = null;
+            reject(new Error(`Nem sikerült elküldeni: ${desc}`));
+          }
+        });
+      });
+    }
+
+    let rxBuf = [];
+    function handleRxNotification(event) {
+      const v = event.target.value;
+      const chunk = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+      if (chunk[0] === 0x55 && chunk[1] === 0xAA) rxBuf = Array.from(chunk); else rxBuf.push(...chunk);
+      const need = rxBuf[2] + 9;
+      if (rxBuf[0] === 0x55 && rxBuf.length < need && !(rxBuf.length === need - 1 && rxBuf[4] !== 0x11)) return;
+      const bytes = new Uint8Array(rxBuf);
+      rxBuf = [];
+      const parsed = parseRxFrame(bytes);
+
+      if (!parsed) {
+        // Fallback loose check for handshake/debug visibility
+        addLog('rx', 'Nyers / nem ellenőrzött keret', bytes);
+        if (state.pendingMatcher && bytes.length >= 8 && bytes[0] === 0x55 && bytes[1] === 0xAA) {
+          const loose = {
+            cmd: bytes[3],
+            sub: bytes[5],
+            param: bytes[6],
+            payload: bytes.slice(7, 7 + bytes[2]),
+          };
+          if (state.pendingMatcher.matchFn(loose, bytes)) {
+            const pm = state.pendingMatcher;
+            clearTimeout(pm.timer);
+            state.pendingMatcher = null;
+            pm.resolve(loose);
+          }
+        }
+        return;
+      }
+
+      // 1) Resolve pending request/response if matched
+      if (state.pendingMatcher && state.pendingMatcher.matchFn(parsed, bytes)) {
+        addLog('rx', `Válasz (Layout ${parsed.layout}, SUB=0x${parsed.sub.toString(16)}, PARAM=0x${parsed.param.toString(16)})`, bytes);
+        const pm = state.pendingMatcher;
+        clearTimeout(pm.timer);
+        state.pendingMatcher = null;
+        pm.resolve(parsed);
+        return;
+      }
+
+      // 2) Unsolicited Telemetry (SUB = 0x06)
+      if (parsed.sub === 0x06 && state.device?.name?.startsWith('B02NU')) {
+        const d = parsed.payload;
+        if (parsed.param === 0x01 && d.length >= 19) {
+          const u32 = (i) => (d[i] | (d[i + 1] << 8) | (d[i + 2] << 16) | (d[i + 3] << 24)) >>> 0;
+          const trip = (u32(11) / 100).toFixed(1);
+          $('tel-assist').textContent = d[6];
+          $('tel-battery').textContent = d[7];
+          $('tel-odo').textContent = (u32(15) / 100).toFixed(1);
+          $('tel-speed').textContent = '–';
+          addLog('rx', `Telemetria: Akku=${d[7]}%, Trip=${trip} km, ODO=${(u32(15) / 100).toFixed(1)} km, Rásegítés=${d[6]}`, bytes);
+        } else {
+          addLog('rx', `Telemetria (PARAM=0x${parsed.param.toString(16)})`, bytes);
+        }
+        return;
+      }
+
+      if (parsed.sub === 0x06) {
+        if ((state.device?.name || '').startsWith('B02NU')) {
+          const d = parsed.payload;
+          if (parsed.param === 0x01 && d.length >= 17) {
+            const trip = (d[11] | (d[12] << 8)) / 100;
+            const odo = (d[15] | (d[16] << 8)) / 100;
+            $('tel-battery').textContent = d[7];
+            $('tel-odo').textContent = odo.toFixed(1);
+            addLog('rx', `Telemetria: Akku=${d[7]}%, Trip=${trip.toFixed(1)} km, ODO=${odo.toFixed(1)} km`, bytes);
+          } else {
+            addLog('rx', `Telemetria (PARAM=0x${parsed.param.toString(16)})`, bytes);
+          }
+          return;
+        }
+        if (parsed.param === 0x01 && parsed.payload.length >= 5) {
+          const speedRaw = parsed.payload[2] | (parsed.payload[3] << 8);
+          const assist = parsed.payload[4];
+          $('tel-speed').textContent = (speedRaw / 100).toFixed(1);
+          $('tel-assist').textContent = assist;
+          addLog('rx', `Telemetria: Sebesség=${(speedRaw/100).toFixed(1)}, Rásegítés=${assist}`, bytes);
+          return;
+        }
+        if (parsed.param === 0x09 && parsed.payload.length >= 7) {
+          const distRaw = (parsed.payload[0] | (parsed.payload[1] << 8) | (parsed.payload[2] << 16) | (parsed.payload[3] << 24)) >>> 0;
+          const batt = parsed.payload[6];
+          $('tel-odo').textContent = (distRaw / 1000).toFixed(2);
+          $('tel-battery').textContent = batt;
+          addLog('rx', `Telemetria: ODO=${(distRaw/1000).toFixed(2)} km, Akku=${batt}% (nem hitelesített)`, bytes);
+          return;
+        }
+      }
+
+      addLog('rx', `Bejövő (Layout ${parsed.layout}, SUB=0x${parsed.sub.toString(16)}, PARAM=0x${parsed.param.toString(16)})`, bytes);
+    }
+
+    async function connectDevice(useAllDevices) {
+      if (!navigator.bluetooth) {
+        showBanner('Ez a böngésző nem támogatja a Web Bluetooth API-t. Nyisd meg Google Chrome-ban (Android vagy PC).', 'error');
+        addLog('err', 'Web Bluetooth API nem érhető el.');
+        return;
+      }
+      try {
+        setStatus('connecting', 'Keresés...');
+        const options = useAllDevices
+          ? { acceptAllDevices: true, optionalServices: [NUS_SERVICE] }
+          : { filters: [{ namePrefix: 'B02NU' }, { namePrefix: 'EKD01' }], optionalServices: [NUS_SERVICE] };
+
+        const device = await navigator.bluetooth.requestDevice(options);
+        state.device = device;
+        $('device-name').textContent = device.name || device.id;
+        addLog('info', `Kiválasztva: ${device.name || 'Ismeretlen'} (${device.id})`);
+
+        device.addEventListener('gattserverdisconnected', () => {
+          stopNavStream();
+          state.connected = false;
+          state.txChar = null;
+          state.rxChar = null;
+          setStatus('disconnected', 'Szétkapcsolva');
+          addLog('warn', 'A Bluetooth kapcsolat megszakadt.');
+          showBanner('A kijelző szétkapcsolódott.', 'warn');
+        });
+
+        setStatus('connecting', 'Csatlakozás...');
+        state.server = await device.gatt.connect();
+        state.service = await state.server.getPrimaryService(NUS_SERVICE);
+        state.txChar = await state.service.getCharacteristic(NUS_TX);
+        state.rxChar = await state.service.getCharacteristic(NUS_RX);
+
+        await state.rxChar.startNotifications();
+        state.rxChar.addEventListener('characteristicvaluechanged', handleRxNotification);
+        state.connected = true;
+        addLog('info', 'RX értesítések elindítva (6e400003). Várakozás 500 ms...');
+
+        // PROTOCOL.md §1.2: 500ms settle delay before first write
+        await new Promise(r => setTimeout(r, 500));
+
+        if ($('chk-skip-handshake').checked) {
+          setStatus('connected', 'Csatlakozva (kézfogás nélkül)');
+          showBanner('Csatlakozva kézfogás nélkül. Használd a kézi gombokat vagy az AES kézfogás újrafuttatását.', 'info');
+          addLog('warn', 'Kézfogás kihagyva a kapcsoló alapján.');
+        } else {
+          await runHandshake();
+        }
+      } catch (err) {
+        if (err.name === 'NotFoundError') {
+          addLog('warn', 'Eszközválasztás megszakítva.');
+          setStatus('disconnected', 'Szétkapcsolva');
+          return;
+        }
+        addLog('err', `Csatlakozási hiba: ${err.message}`);
+        showBanner(`Csatlakozási hiba: ${err.message}`, 'error');
+        setStatus('disconnected', 'Szétkapcsolva');
+      }
+    }
+
+    async function runHandshake() {
+      if (!state.connected) return;
+      setStatus('handshaking', 'Kézfogás (AES)...');
+      try {
+        // Step 1: Read 4-byte challenge (target 0x10, sub 0x01, param 0x00, [0x04])
+        const chalResp = await sendAndWait(
+          buildFrame(0x10, 0x01, 0x00, [0x04]),
+          'Auth Challenge kérése',
+          (r) => r.param === 0x00 && r.payload.length >= 4,
+          2500
+        );
+        const challenge = chalResp.payload.slice(0, 4);
+        addLog('info', `Challenge fogadva: ${toHex(challenge)}`);
+
+        // Step 2: AES-128-ECB encrypt (4 challenge bytes + 12 zero bytes)
+        const plaintext = new Uint8Array(16);
+        plaintext.set(challenge, 0);
+        const ciphertext = aesEncryptBlock(plaintext, AES_KEY);
+        addLog('info', `AES-128 ciphertext kész: ${toHex(ciphertext)}`);
+
+        // Step 3: Send handshake (target 0x10, sub 0x20, param 0x00)
+        const hsResp = await sendAndWait(
+          buildFrame(0x10, 0x20, 0x00, ciphertext),
+          'AES Handshake küldése',
+          (r) => r.param === 0x00 && (r.sub === 0x20 || r.sub === 0x04 || r.sub === 0x05),
+          2500
+        );
+
+        if (!hsResp.payload || hsResp.payload[0] !== 0x00) {
+          throw new Error(`A kijelző elutasította a kézfogást (kód: ${hsResp.payload?.[0] ?? 'nincs'})`);
+        }
+
+        addLog('info', 'Kézfogás sikeres! A kijelző elfogadta a hitelesítést.');
+        setStatus('connected', 'Csatlakozva');
+        showBanner('Sikeres kapcsolat és AES-128 kézfogás! A kijelző kész a vezérlésre és navigációra.', 'success');
+
+        // Step 4: Sync time + read basic info
+        await syncTime();
+        await readDeviceInfo();
+      } catch (err) {
+        addLog('err', `Kézfogás hiba: ${err.message}`);
+        showBanner(`Kézfogás sikertelen: ${err.message}. Próbáld meg a „Kézfogás kihagyása” módot vagy a napló ellenőrzését.`, 'warn');
+        setStatus('connected', 'Csatlakozva (kézfogás hiba)');
+      }
+    }
+
+    async function readDeviceInfo() {
+      if (!state.connected) return;
+      try {
+        const devResp = await sendAndWait(
+          buildFrame(0xA5, 0x01, 0x88, [0x18]),
+          'Eszköz név olvasása',
+          (r) => r.param === 0x88,
+          1500
+        );
+        const name = decodeAscii(devResp.payload);
+        if (name) $('meta-device-name').textContent = name;
+      } catch {}
+
+      try {
+        const modResp = await sendAndWait(
+          buildFrame(0xA5, 0x01, 0x18, [0x18]),
+          'Modell név olvasása',
+          (r) => r.param === 0x18,
+          1500
+        );
+        const model = decodeAscii(modResp.payload);
+        if (model) $('meta-model-name').textContent = model;
+      } catch {}
+
+      try {
+        const asResp = await sendAndWait(
+          buildFrame(0xA5, 0x01, 0xA4, [0x02]),
+          'Rásegítés olvasása',
+          (r) => r.param === 0xA4 && r.payload.length >= 1,
+          1500
+        );
+        $('tel-assist').textContent = asResp.payload[0];
+      } catch {}
+    }
+
+    async function syncTime() {
+      const tz = (-new Date().getTimezoneOffset() * 60) >>> 0;
+      await writeFrame(buildFrame(0x10, 0x02, 0x42, [tz & 0xFF, (tz >> 8) & 0xFF, (tz >> 16) & 0xFF, tz >>> 24]), 'Időzóna beállítása');
+      const now = Math.floor(Date.now() / 1000);
+      const payload = [now & 0xFF, (now >> 8) & 0xFF, (now >> 16) & 0xFF, (now >>> 24) & 0xFF];
+      await writeFrame(buildFrame(0x10, 0x02, 0x3E, payload), `Idő szinkronizálása (${now})`);
+    }
+
+    function disconnectDevice() {
+      stopNavStream();
+      if (state.device && state.device.gatt.connected) {
+        state.device.gatt.disconnect();
+      }
+      state.connected = false;
+      setStatus('disconnected', 'Szétkapcsolva');
+    }
+
+    // =========================================================================
+    // 6. NAVIGATION ENCODER & STREAMING (protocol.js / PROTOCOL.md §8)
+    // =========================================================================
+    function buildNavFrame(curDist, curMan, nextDist, nextMan, nnextDist, nnextMan, totalDist) {
+      const seq = state.seq++ & 0xFF;
+      $('preview-seq').textContent = seq;
+      const payload = [
+        seq, 0x02,
+        curDist & 0xFF, (curDist >> 8) & 0xFF, (curDist >> 16) & 0xFF, curMan & 0xFF,
+        nextDist & 0xFF, (nextDist >> 8) & 0xFF, (nextDist >> 16) & 0xFF, nextMan & 0xFF,
+        nnextDist & 0xFF, (nnextDist >> 8) & 0xFF, (nnextDist >> 16) & 0xFF, nnextMan & 0xFF,
+        totalDist & 0xFF, (totalDist >> 8) & 0xFF, (totalDist >> 16) & 0xFF, (totalDist >>> 24) & 0xFF,
+      ];
+      return buildFrame(0xF1, 0x03, 0x00, payload);
+    }
+
+    function getNavInputs() {
+      return {
+        curMan: parseInt($('nav-cur-man').value, 10) || 1,
+        curDist: Math.max(0, parseInt($('nav-cur-dist').value, 10) || 0),
+        nextMan: parseInt($('nav-next-man').value, 10) || 1,
+        nextDist: Math.max(0, parseInt($('nav-next-dist').value, 10) || 0),
+        nnextMan: parseInt($('nav-nnext-man').value, 10) || 1,
+        nnextDist: Math.max(0, parseInt($('nav-nnext-dist').value, 10) || 0),
+        totalDist: Math.max(0, parseInt($('nav-total-dist').value, 10) || 0),
+      };
+    }
+
+    function updateNavPreview() {
+      const v = getNavInputs();
+      const curM = getManeuver(v.curMan);
+      const nextM = getManeuver(v.nextMan);
+      $('preview-arrow-box').innerHTML = `<svg class="w-10 h-10 sm:w-12 sm:h-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${curM.svg}</svg>`;
+      $('preview-maneuver-label').textContent = curM.label;
+      $('preview-cur-dist').textContent = v.curDist;
+      $('preview-next-label').textContent = nextM.label;
+      $('preview-next-dist').textContent = v.nextDist;
+      $('preview-total-dist').textContent = v.totalDist >= 1000 ? `${(v.totalDist / 1000).toFixed(1)} km` : `${v.totalDist} m`;
+    }
+
+    async function sendNavOnce() {
+      const v = getNavInputs();
+      const frame = buildNavFrame(v.curDist, v.curMan, v.nextDist, v.nextMan, v.nnextDist, v.nnextMan, v.totalDist);
+      await writeFrame(frame, `Navi küldés (${getManeuver(v.curMan).label}, ${v.curDist}m)`);
+    }
+
+    function stopNavStream() {
+      if (state.navTimer) {
+        clearInterval(state.navTimer);
+        state.navTimer = null;
+        $('btn-nav-stream').textContent = 'Folyamatos küldés (2 mp)';
+        $('btn-nav-stream').classList.remove('bg-cyan-600', 'text-white');
+        $('btn-nav-stream').classList.add('bg-cyan-600/20', 'text-cyan-300');
+      }
+    }
+
+    function toggleNavStream() {
+      if (state.navTimer) {
+        stopNavStream();
+        addLog('info', 'Folyamatos navigációs küldés leállítva.');
+      } else {
+        if (!state.connected) {
+          showBanner('Először csatlakozz a kijelzőhöz!', 'warn');
+          return;
+        }
+        sendNavOnce();
+        state.navTimer = setInterval(sendNavOnce, 2000);
+        $('btn-nav-stream').textContent = 'Folyamatos küldés LEÁLLÍTÁSA';
+        $('btn-nav-stream').classList.remove('bg-cyan-600/20', 'text-cyan-300');
+        $('btn-nav-stream').classList.add('bg-cyan-600', 'text-white');
+        addLog('info', 'Folyamatos navigációs küldés elindítva (2000 ms).');
+      }
+    }
+
+    // =========================================================================
+    // 7. UI INITIALIZATION & EVENT BINDINGS
+    // =========================================================================
+    function initUI() {
+      // Populate maneuver selects
+      const selects = [$('nav-cur-man'), $('nav-next-man'), $('nav-nnext-man')];
+      selects.forEach((sel, idx) => {
+        MANEUVERS.forEach(m => {
+          const opt = document.createElement('option');
+          opt.value = m.code;
+          opt.textContent = `${m.short}  ${m.label} (${m.code})`;
+          sel.appendChild(opt);
+        });
+        if (idx === 0) sel.value = '1'; // Straight
+        if (idx === 1) sel.value = '3'; // Right
+        if (idx === 2) sel.value = '2'; // Left
+        sel.addEventListener('change', updateNavPreview);
+      });
+
+      ['nav-cur-dist', 'nav-next-dist', 'nav-nnext-dist', 'nav-total-dist'].forEach(id => {
+        $(id).addEventListener('input', updateNavPreview);
+      });
+      updateNavPreview();
+
+      // Connection buttons
+      $('btn-connect-filtered').addEventListener('click', () => connectDevice(false));
+      $('btn-connect-all').addEventListener('click', () => connectDevice(true));
+      $('btn-disconnect').addEventListener('click', disconnectDevice);
+      $('btn-manual-handshake').addEventListener('click', runHandshake);
+      $('btn-read-info').addEventListener('click', readDeviceInfo);
+      $('banner-close').addEventListener('click', () => $('banner').classList.add('hidden'));
+
+      // Assist buttons (0-5)
+      document.querySelectorAll('.assist-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const lvl = parseInt(btn.dataset.assist, 10);
+          document.querySelectorAll('.assist-btn').forEach(b => b.classList.remove('bg-cyan-600', 'border-cyan-400', 'text-white'));
+          btn.classList.add('bg-cyan-600', 'border-cyan-400', 'text-white');
+          $('tel-assist').textContent = lvl;
+          writeFrame(buildFrame(0xA5, 0x02, 0xA4, [lvl, 0x00]), `Rásegítés = ${lvl}`);
+        });
+      });
+
+      // Light buttons (inverted per PROTOCOL.md rev 1.2)
+      $('btn-light-on').addEventListener('click', () => {
+        writeFrame(buildFrame(0xA5, 0x02, 0xA6, [0x00, 0x00]), 'Lámpa BE (00 00)');
+      });
+      $('btn-light-off').addEventListener('click', () => {
+        writeFrame(buildFrame(0xA5, 0x02, 0xA6, [0x01, 0x00]), 'Lámpa KI (01 00)');
+      });
+
+      // Brightness buttons (1-5)
+      document.querySelectorAll('.brightness-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const lvl = parseInt(btn.dataset.brightness, 10);
+          document.querySelectorAll('.brightness-btn').forEach(b => b.classList.remove('bg-emerald-600', 'border-emerald-400', 'text-white'));
+          btn.classList.add('bg-emerald-600', 'border-emerald-400', 'text-white');
+          writeFrame(buildFrame(0xA5, 0x02, 0xA7, [lvl]), `Fényerő = ${lvl}`);
+        });
+      });
+
+      // Speed unit
+      $('btn-unit-kmh').addEventListener('click', () => {
+        $('tel-unit').textContent = 'km/h';
+        writeFrame(buildFrame(0xA5, 0x02, 0xE0, [0x00]), 'Mértékegység = km/h');
+      });
+      $('btn-unit-mph').addEventListener('click', () => {
+        $('tel-unit').textContent = 'mph';
+        writeFrame(buildFrame(0xA5, 0x02, 0xE0, [0x01]), 'Mértékegység = mph');
+      });
+
+      // Time sync
+      $('btn-sync-time').addEventListener('click', syncTime);
+
+      // Nav buttons
+      $('btn-nav-once').addEventListener('click', sendNavOnce);
+      $('btn-nav-stream').addEventListener('click', toggleNavStream);
+      $('btn-nav-arrive').addEventListener('click', async () => {
+        if (!state.connected) { showBanner('Először csatlakozz a kijelzőhöz!', 'warn'); return; }
+        for (let i = 1; i <= 3; i++) {
+          const frame = buildNavFrame(0, 10, 0, 10, 0, 10, 0);
+          await writeFrame(frame, `Érkezés burst (${i}/3)`);
+          if (i < 3) await new Promise(r => setTimeout(r, 500));
+        }
+      });
+      $('btn-nav-stop').addEventListener('click', () => {
+        stopNavStream();
+        writeFrame(buildFrame(0xF1, 0x02, 0x02, [0x00]), 'Navigáció leállítása');
+      });
+
+      // Log controls
+      $('btn-log-clear').addEventListener('click', () => {
+        state.logs = [];
+        $('log-container').innerHTML = '<div class="text-slate-500">Napló törölve.</div>';
+      });
+      $('btn-log-copy').addEventListener('click', () => {
+        const text = state.logs.map(l => `[${l.ts}] ${l.dir.toUpperCase()} ${l.msg} ${l.hex}`).join('\n');
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showBanner('Napló vágólapra másolva!', 'success');
+      });
+
+      // Raw HEX sender
+      $('btn-raw-send').addEventListener('click', () => {
+        const raw = $('raw-hex-input').value.trim().replace(/[^0-9a-fA-F]/g, '');
+        if (!raw || raw.length % 2 !== 0) {
+          showBanner('Érvénytelen HEX bemenet! Páros számú hexadecimális karaktert adj meg.', 'error');
+          return;
+        }
+        const bytes = [];
+        for (let i = 0; i < raw.length; i += 2) bytes.push(parseInt(raw.slice(i, i + 2), 16));
+        let finalBytes = new Uint8Array(bytes);
+        if ($('chk-raw-checksum').checked) {
+          const [cs1, cs2] = calcChecksums(finalBytes);
+          finalBytes = new Uint8Array([...bytes, cs1, cs2]);
+        }
+        writeFrame(finalBytes, 'Nyers HEX küldés');
+      });
+    }
+
+    initUI();
+
+    // ===== Valódi navigáció: keresés, útvonal, GPS, küldés a kijelzőre =====
+    const ride = { pos: null, dest: null, route: null, watch: null, timer: null, lock: null, miss: 0, last: 0, busy: false };
+    const say = (t) => { $('gps-status').textContent = t; };
+    const pause = (ms) => new Promise(r => setTimeout(r, ms));
+    const fmtDist = (m) => m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m';
+    const metres = (a, b) => Math.hypot((b[1] - a[1]) * 111320 * Math.cos(a[0] * Math.PI / 180), (b[0] - a[0]) * 110540);
+    const stopFrame = () => buildFrame(0xF1, 0x02, 0x02, [0x00]);
+
+    function startGps() {
+      if (ride.watch !== null) return;
+      ride.watch = navigator.geolocation.watchPosition(onPos, e => {
+        say('GPS hiba: ' + e.message + '. Engedélyezd a helyzetet, majd frissítsd az oldalt.');
+      }, { enableHighAccuracy: true, maximumAge: 1000 });
+    }
+
+    function onPos(p) {
+      const first = !ride.pos;
+      ride.pos = [p.coords.latitude, p.coords.longitude];
+      if (ride.map) {
+        if (!ride.me) ride.me = L.circleMarker(ride.pos, { radius: 8, color: '#22d3ee', fillOpacity: 1 }).addTo(ride.map);
+        else ride.me.setLatLng(ride.pos);
+        if (first || ride.timer) ride.map.setView(ride.pos, 16);
+      }
+      if (first && ride.dest && !ride.route) planRoute();
+      if (ride.route) track();
+    }
+
+    function setDest(lat, lon) {
+      ride.dest = [lat, lon];
+      ride.route = null;
+      $('dest-results').innerHTML = '';
+      if (ride.map) {
+        if (!ride.flag) ride.flag = L.circleMarker(ride.dest, { radius: 9, color: '#f43f5e', fillOpacity: 1 }).addTo(ride.map);
+        else ride.flag.setLatLng(ride.dest);
+      }
+      if (ride.pos) planRoute(); else { say('GPS helyzetre várok…'); startGps(); }
+    }
+
+    async function searchDest() {
+      const q = $('dest-input').value.trim();
+      if (!q) return;
+      startGps();
+      say('Keresés…');
+      try {
+        let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=hu&q=' + encodeURIComponent(q);
+        if (ride.pos) url += `&viewbox=${ride.pos[1] - 0.3},${ride.pos[0] + 0.2},${ride.pos[1] + 0.3},${ride.pos[0] - 0.2}`;
+        const list = await (await fetch(url)).json();
+        say(list.length ? 'Válaszd ki a célt:' : 'Nincs találat. Írd be pontosabban, vagy bökj a térképre.');
+        $('dest-results').innerHTML = '';
+        list.forEach(item => {
+          const b = document.createElement('button');
+          b.className = 'block w-full text-left text-sm bg-slate-800 rounded-lg px-3 py-2';
+          b.textContent = item.display_name;
+          b.onclick = () => setDest(+item.lat, +item.lon);
+          $('dest-results').appendChild(b);
+        });
+      } catch (e) { say('Keresési hiba: ' + e.message); }
+    }
+
+    function turnCode(step, next) {
+      const m = step.maneuver;
+      if (m.type === 'arrive') return 10;
+      if (['new name', 'notification', 'exit roundabout', 'exit rotary'].includes(m.type)) return 1;
+      if ((m.type === 'roundabout' || m.type === 'rotary') && next) {
+        const a = ((next.maneuver.bearing_after - m.bearing_before + 540) % 360) - 180;
+        return Math.abs(a) < 30 ? 1 : Math.abs(a) > 150 ? 8 : a > 0 ? 3 : 2;
+      }
+      return { left: 2, right: 3, 'slight left': 4, 'slight right': 5, 'sharp left': 6, 'sharp right': 7, uturn: 8 }[m.modifier] || 1;
+    }
+
+    async function planRoute() {
+      if (ride.busy || !ride.pos || !ride.dest) return;
+      ride.busy = true;
+      const dest = ride.dest;
+      say('Útvonal tervezése…');
+      try {
+        const url = `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${ride.pos[1]},${ride.pos[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson&steps=true`;
+        const data = await (await fetch(url)).json();
+        if (data.code !== 'Ok') throw new Error(data.code);
+        if (ride.dest !== dest) return;
+        const pts = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+        const cum = [0];
+        for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + metres(pts[i - 1], pts[i]));
+        const steps = data.routes[0].legs[0].steps;
+        const turns = [];
+        let from = 0;
+        steps.forEach((st, n) => {
+          const at = [st.maneuver.location[1], st.maneuver.location[0]];
+          let best = from, bd = Infinity;
+          for (let j = from; j < pts.length; j++) {
+            const d = metres(pts[j], at);
+            if (d < bd) { bd = d; best = j; }
+            if (d < 1) break;
+          }
+          from = best;
+          const code = turnCode(st, steps[n + 1]);
+          if (n > 0 && code !== 1) turns.push({ s: cum[best], code });
+        });
+        ride.route = { pts, cum, turns, total: cum[cum.length - 1], i: 0 };
+        ride.miss = 0;
+        say(`Útvonal kész: ${fmtDist(ride.route.total)}. Nyomd meg az Indulást.`);
+        if (ride.map) {
+          if (ride.line) ride.line.remove();
+          ride.line = L.polyline(pts, { color: '#10b981', weight: 5 }).addTo(ride.map);
+          if (!ride.timer) ride.map.fitBounds(ride.line.getBounds());
+        }
+        if (ride.timer) track();
+      } catch (e) {
+        say('Útvonalhiba: ' + e.message);
+      } finally {
+        ride.busy = false;
+        if (ride.dest !== dest) planRoute();
+      }
+    }
+
+    function track() {
+      const r = ride.route;
+      const k = Math.cos(ride.pos[0] * Math.PI / 180) * 111320;
+      const nearest = (from, to) => {
+        let best = { d: Infinity };
+        for (let i = from; i < to; i++) {
+          const ax = (r.pts[i][1] - ride.pos[1]) * k, ay = (r.pts[i][0] - ride.pos[0]) * 110540;
+          const dx = (r.pts[i + 1][1] - r.pts[i][1]) * k, dy = (r.pts[i + 1][0] - r.pts[i][0]) * 110540;
+          const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+          const d = Math.hypot(ax + t * dx, ay + t * dy);
+          if (d < best.d) best = { d, i, s: r.cum[i] + t * (r.cum[i + 1] - r.cum[i]) };
+        }
+        return best;
+      };
+      const end = r.pts.length - 1;
+      let hit = nearest(Math.max(0, r.i - 3), Math.min(end, r.i + 40));
+      if (hit.d > 30) hit = nearest(0, end);
+      if (hit.d > 50) {
+        if (++ride.miss >= 3 && ride.timer && Date.now() - ride.last > 30000) { ride.last = Date.now(); planRoute(); }
+        return;
+      }
+      ride.miss = 0; r.i = hit.i; r.s = hit.s;
+      if (ride.timer) {
+        const { list, left } = upcoming();
+        const m = getManeuver(list[0].code);
+        say(`${m.short} ${m.label} ${fmtDist(list[0].d)} múlva. Hátravan: ${fmtDist(left)}`);
+      }
+    }
+
+    function upcoming() {
+      const r = ride.route, here = r.s || 0, left = Math.round(r.total - here);
+      const list = r.turns.filter(t => t.s > here - 10).slice(0, 3)
+        .map(t => ({ d: Math.max(0, Math.round(t.s - here)), code: t.code }));
+      while (list.length < 3) list.push({ d: left, code: 10 });
+      return { list, left };
+    }
+
+    async function pushNav() {
+      if (!ride.route || ride.route.s === undefined || !state.connected) return;
+      const { list: [a, b, c], left } = upcoming();
+      if (left < 30) return arrive();
+      await writeFrame(buildNavFrame(a.d, a.code, b.d, b.code, c.d, c.code, left), `Navi: ${getManeuver(a.code).label} ${a.d} m`);
+    }
+
+    async function keepAwake() {
+      try { ride.lock = await navigator.wakeLock?.request('screen'); } catch {}
+    }
+
+    function endRide() {
+      clearInterval(ride.timer);
+      ride.timer = null;
+      ride.lock?.release();
+      ride.lock = null;
+    }
+
+    async function arrive() {
+      endRide();
+      ride.route = null;
+      for (let i = 0; i < 3; i++) { await writeFrame(buildNavFrame(0, 10, 0, 10, 0, 10, 0), 'Megérkezés'); await pause(500); }
+      say('Megérkeztél!');
+      setTimeout(() => { if (!ride.timer) writeFrame(stopFrame(), 'Navigáció vége'); }, 10000);
+    }
+
+    if (window.L) {
+      ride.map = L.map('map').setView([47.4979, 19.0402], 12);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(ride.map);
+      ride.map.on('click', e => { if (!ride.timer) setDest(e.latlng.lat, e.latlng.lng); });
+    }
+    $('btn-dest-search').onclick = searchDest;
+    $('dest-input').onkeydown = (e) => { if (e.key === 'Enter') searchDest(); };
+    $('btn-ride-start').onclick = () => {
+      if (!state.connected) return say('Előbb csatlakozz a kijelzőhöz (fent).');
+      if (!ride.route) return say('Előbb válassz célt.');
+      stopNavStream();
+      endRide();
+      ride.timer = setInterval(pushNav, 2000);
+      startGps(); keepAwake(); if (ride.pos) track(); pushNav();
+    };
+    $('btn-ride-stop').onclick = () => {
+      endRide();
+      writeFrame(stopFrame(), 'Navigáció leállítása').then(() => disconnectDevice());
+      say('Navigáció leállítva és lecsatlakozva. Új úthoz nyomj a Csatlakozás gombra.');
+    };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && ride.timer) keepAwake(); });
+
+    // Életben tartó lekérdezés, ha épp nem navigálunk
+    setInterval(() => {
+      if (state.connected && !ride.timer && !state.navTimer && !state.pendingMatcher) writeFrame(buildFrame(0xA5, 0x01, 0xA4, [0x01]), 'Keep-alive');
+    }, 15000);
+
+    if (window.top !== window.self || !window.isSecureContext || !navigator.bluetooth) {
+      showBanner('Itt a Bluetooth nem fog működni. Ne Google Sites-ba ágyazd: tedd fel GitHub Pages-re, és azt a linket nyisd meg Chrome-ban.', 'error');
+    }
+  </script>
+</body>
+</html>
