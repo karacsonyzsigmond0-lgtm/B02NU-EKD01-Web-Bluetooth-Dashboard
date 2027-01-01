@@ -1365,8 +1365,8 @@
     };
     $('btn-ride-stop').onclick = () => {
       endRide();
-      writeFrame(stopFrame(), 'Navigáció leállítása');
-      say('Navigáció leállítva.');
+      writeFrame(stopFrame(), 'Navigáció leállítása').then(() => disconnectDevice());
+      say('Navigáció leállítva és lecsatlakozva. Új úthoz nyomj a Csatlakozás gombra.');
     };
     document.addEventListener('visibilitychange', () => { if (!document.hidden && ride.timer) keepAwake(); });
 
