@@ -156,6 +156,12 @@
         <button id="btn-ride-start" class="py-4 rounded-xl bg-emerald-600 font-bold">Indulás</button>
         <button id="btn-ride-stop" class="py-4 rounded-xl bg-slate-800 border border-slate-700 font-bold">Leállítás</button>
       </div>
+      <div class="flex items-center justify-between gap-3 rounded-xl bg-slate-900 border border-slate-700 pl-4 pr-2 py-2">
+        <span class="font-bold">Navigáció hangja</span>
+        <button id="btn-voice" aria-label="Navigáció hangja" aria-pressed="false" class="w-14 h-12 flex items-center justify-center rounded-xl bg-slate-800 border border-slate-700 text-slate-400 cursor-pointer">
+          <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg>
+        </button>
+      </div>
       <div class="grid grid-cols-2 gap-2">
         <button id="btn-mode-open" class="py-4 rounded-xl bg-cyan-600 font-bold">Menet mód</button>
         <button id="btn-pocket-open" class="py-4 rounded-xl bg-slate-800 border border-slate-700 font-bold">Zsebmód</button>
@@ -1409,6 +1415,7 @@
       ride.route = null;
       for (let i = 0; i < 3; i++) { await writeFrame(buildNavFrame(0, 10, 0, 10, 0, 10, 0), 'Megérkezés'); await pause(500); }
       say('Megérkeztél!');
+      speak('Megérkeztél.');
       setTimeout(() => { if (!ride.timer) writeFrame(stopFrame(), 'Navigáció vége'); }, 10000);
     }
 
@@ -1655,6 +1662,57 @@
       const now = Math.floor(Date.now() / 1000);
       writeFrame(buildFrame(0x10, 0x02, 0x3E, [now & 0xFF, (now >> 8) & 0xFF, (now >> 16) & 0xFF, now >>> 24]), 'Keep-alive', true);
     }, 4000);
+
+    // ===== Hangos navigáció =====
+    const SPEAKER = '<path d="M11 5 6 9H2v6h4l5 4V5Z"/>';
+    const ICON_MUTE = SPEAKER + '<path d="m23 9-6 6"/><path d="m17 9 6 6"/>';
+    const ICON_SOUND = SPEAKER + '<path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>';
+    const PHRASES = { 2: 'fordulj balra', 3: 'fordulj jobbra', 4: 'tarts enyhén balra', 5: 'tarts enyhén jobbra', 6: 'fordulj élesen balra', 7: 'fordulj élesen jobbra', 8: 'fordulj vissza', 10: 'megérkezel' };
+    let voiceOn = false;
+
+    function speak(text) {
+      if (!voiceOn || !window.speechSynthesis) return;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'hu-HU';
+      speechSynthesis.speak(u);
+    }
+
+    // Kanyaronként egyszer előre, egyszer közvetlenül előtte szól
+    function announce() {
+      const r = ride.route;
+      if (!voiceOn || !ride.timer || !r || r.s === undefined) return;
+      const turn = r.turns.find(t => t.s > r.s - 10);
+      if (!turn) return;
+      const d = turn.s - r.s;
+      const mps = (parseFloat($('tel-speed').textContent) || 0) / 3.6;
+      const near = Math.max(30, mps * 4), far = Math.max(200, mps * 15);
+      if (d <= near) {
+        if (turn.said !== 2 && turn.code !== 10) speak(`Most ${PHRASES[turn.code]}.`);
+        turn.said = 2;
+      } else if (d <= far && !turn.said) {
+        speak(`${Math.round(d / 10) * 10} méter múlva ${PHRASES[turn.code]}.`);
+        turn.said = 1;
+      }
+    }
+
+    function showVoice() {
+      const b = $('btn-voice');
+      b.querySelector('svg').innerHTML = voiceOn ? ICON_SOUND : ICON_MUTE;
+      b.setAttribute('aria-pressed', voiceOn);
+      b.classList.toggle('text-slate-400', !voiceOn);
+      b.classList.toggle('text-emerald-300', voiceOn);
+    }
+
+    $('btn-voice').onclick = () => {
+      if (!window.speechSynthesis) return showBanner('Ez a böngésző nem tud beszélni.', 'warn');
+      voiceOn = !voiceOn;
+      showVoice();
+      speechSynthesis.cancel();
+      // a gombnyomásra elhangzó mondat egyben hangpróba is
+      speak('Hangos navigáció bekapcsolva.');
+    };
+    showVoice();
+    setInterval(announce, 1000);
 
     // ===== Telepíthető app =====
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => addLog('warn', `App mód: ${e.message}`));
