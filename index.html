@@ -63,6 +63,7 @@
     #rm-speed { font-size: min(34vw, 24vh); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
     #rm-unit { color: #34d399; font-weight: 700; }
     #rm-reach { font-weight: 700; }
+    #rm-eta { font-size: 20px; font-weight: 800; color: #67e8f9; }
     .rm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .rm-grid > div { background: #111827; border-radius: 14px; padding: 8px 4px; }
     .rm-grid small { display: block; color: #94a3b8; font-size: 12px; }
@@ -150,6 +151,7 @@
       <div id="recent-list" class="space-y-1"></div>
       <div id="dest-results" class="space-y-1"></div>
       <p id="gps-status" class="font-semibold text-emerald-300">Írd be a célt, vagy bökj a térképre.</p>
+      <p id="eta-info" class="text-lg font-bold text-cyan-300" hidden></p>
       <p id="reach-info" class="text-sm font-semibold" hidden></p>
       <div id="map" class="h-72 rounded-xl overflow-hidden relative z-0"></div>
       <div class="grid grid-cols-2 gap-2">
@@ -429,6 +431,7 @@
     <div class="rm-top"><span id="rm-status"></span><button id="rm-close">✕ Bezárás</button></div>
     <div id="rm-turn"><svg id="rm-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></svg><div><div id="rm-dist"></div><div id="rm-label"></div></div></div>
     <div class="rm-speed"><div id="rm-speed">0.0</div><div id="rm-unit">km/h</div></div>
+    <div id="rm-eta"></div>
     <div id="rm-reach"></div>
     <div class="rm-grid">
       <div><small>Akku</small><b id="rm-batt">–</b></div>
@@ -800,7 +803,7 @@
           $('tel-odo').textContent = (u32(15) / 100).toFixed(1);
           if (d[7] <= 100) updateRange(d[7], u32(15) / 100);
           state.lastTel = Date.now();
-          if (kmh <= 99.9) updateTrip(kmh, u32(15) / 100);
+          if (kmh <= 99.9) { state.kmh = kmh; updateTrip(kmh, u32(15) / 100); }
           addLog('rx', `Telemetria: ${kmh.toFixed(1)} km/h, rásegítés=${d[5]}, akku=${d[7]}%, lámpa=${state.lightOn ? 'BE' : 'KI'}, trip=${(u32(11) / 100).toFixed(1)} km`, bytes);
         } else {
           addLog('rx', `Telemetria (PARAM=0x${parsed.param.toString(16)})`, bytes);
@@ -1430,6 +1433,7 @@
       if (!state.connected) return say('Előbb csatlakozz a kijelzőhöz (fent).');
       if (!ride.route) return say('Előbb válassz célt.');
       endRide();
+      ride.avg = 20;
       ride.timer = setInterval(pushNav, 2000);
       startGps(); keepAwake(); if (ride.pos) track(); pushNav();
     };
@@ -1713,6 +1717,44 @@
     };
     showVoice();
     setInterval(announce, 1000);
+
+    // ===== Érkezési idő =====
+    function showEta() {
+      // menet közben a saját, kisimított tempódból számol; induláskor 20 km/h-val
+      const fresh = state.connected && state.lastTel && Date.now() - state.lastTel < 15000;
+      if (ride.timer && fresh && state.kmh > 4) ride.avg = ride.avg * 0.97 + state.kmh * 0.03;
+      let text = '';
+      if (ride.route) {
+        const km = Math.max(0, ride.route.total - (ride.route.s || 0)) / 1000;
+        const min = Math.max(1, Math.round(km / (ride.avg || 20) * 60));
+        const at = new Date(Date.now() + min * 60000).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' });
+        const left = min >= 60 ? `${Math.floor(min / 60)} óra ${min % 60} perc` : `${min} perc`;
+        text = `🏁 Érkezés kb. ${at} · még ${left}`;
+      }
+      $('eta-info').hidden = !text;
+      $('eta-info').textContent = text;
+      $('rm-eta').textContent = text;
+    }
+
+    // ===== Hangos akkufigyelmeztetés =====
+    let lowWarned = false, reachWarned = null;
+    function warnBattery() {
+      if (!state.connected) return;
+      const soc = numVal('bat-soc') ?? range.soc;
+      $('rm-batt').style.color = soc !== null && soc <= 20 ? '#fb7185' : '';
+      if (soc !== null && soc > 25) lowWarned = false; // töltés után újra szólhat
+      if (!voiceOn) return; // némítva nem jelöli elmondottnak
+      if (soc !== null && soc <= 20 && !lowWarned) {
+        lowWarned = true;
+        speak(`Figyelem, az akkumulátor ${Math.round(soc)} százalékon van.`);
+      }
+      const km = ride.route ? Math.max(0, ride.route.total - (ride.route.s || 0)) / 1000 : 0;
+      if (ride.timer && range.km !== null && km > range.km && reachWarned !== ride.dest) {
+        reachWarned = ride.dest; // célonként egyszer
+        speak('Figyelem, ezzel az akkuval nem éred el a célt.');
+      }
+    }
+    setInterval(() => { showEta(); warnBattery(); }, 1000);
 
     // ===== Telepíthető app =====
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => addLog('warn', `App mód: ${e.message}`));
